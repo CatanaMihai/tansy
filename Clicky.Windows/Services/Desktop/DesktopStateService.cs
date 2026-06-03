@@ -1,0 +1,215 @@
+using System.Diagnostics;
+using System.IO;
+using Clicky.Windows.Contracts;
+using Clicky.Windows.Infrastructure;
+using Clicky.Windows.Models;
+using Clicky.Windows.Models.Desktop;
+using Clicky.Windows.Models.Memory;
+using Microsoft.Win32;
+
+namespace Clicky.Windows.Services.Desktop;
+
+public sealed class DesktopStateService : IDesktopStateService
+{
+    private readonly IWindowInventoryService windowInventoryService;
+    private readonly IInstalledAppCatalogService installedAppCatalogService;
+    private readonly IMediaSessionService mediaSessionService;
+    private readonly ISystemControlService systemControlService;
+    private readonly IUiAutomationService uiAutomationService;
+
+    public DesktopStateService(
+        IWindowInventoryService windowInventoryService,
+        IInstalledAppCatalogService installedAppCatalogService,
+        IMediaSessionService mediaSessionService,
+        ISystemControlService systemControlService,
+        IUiAutomationService uiAutomationService)
+    {
+        this.windowInventoryService = windowInventoryService;
+        this.installedAppCatalogService = installedAppCatalogService;
+        this.mediaSessionService = mediaSessionService;
+        this.systemControlService = systemControlService;
+        this.uiAutomationService = uiAutomationService;
+    }
+
+    public async Task<DesktopObservation> CaptureObservationAsync(
+        IReadOnlyList<string> likelyMentionedApps,
+        IReadOnlyList<CompanionScreenCapture> screenCaptures,
+        TaskMemory taskMemory,
+        string previousExecutionSummary,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<WindowInfo> openWindows = windowInventoryService.GetOpenWindows();
+        WindowInfo? foregroundWindow = windowInventoryService.GetForegroundWindow();
+
+        Task<List<InstalledApp>> installedAppMatchesTask = FindInstalledAppMatchesAsync(likelyMentionedApps, cancellationToken);
+        Task<IReadOnlyList<MediaSessionInfo>> mediaSessionsTask = mediaSessionService.GetActiveSessionsAsync(cancellationToken);
+        Task<SystemVolumeInfo> volumeTask = Task.Run(systemControlService.GetCurrentVolume, cancellationToken);
+        Task<IReadOnlyList<BrowserInfo>> browsersTask = Task.Run<IReadOnlyList<BrowserInfo>>(BuildBrowserCandidates, cancellationToken);
+
+        await Task.WhenAll(installedAppMatchesTask, mediaSessionsTask, volumeTask, browsersTask);
+
+        WindowUiSummary? activeWindowUiSummary = foregroundWindow is null
+            ? null
+            : uiAutomationService.CaptureWindowSummary(foregroundWindow);
+
+        WindowInfo? targetWindow = ResolveTargetWindow(openWindows, foregroundWindow, likelyMentionedApps, taskMemory);
+        WindowUiSummary? targetWindowUiSummary = targetWindow is null
+            ? activeWindowUiSummary
+            : uiAutomationService.CaptureWindowSummary(targetWindow);
+
+        return new DesktopObservation
+        {
+            OpenWindows = openWindows,
+            ForegroundWindow = foregroundWindow,
+            InstalledAppMatches = installedAppMatchesTask.Result,
+            ActiveMediaSessions = mediaSessionsTask.Result,
+            SystemVolume = volumeTask.Result,
+            BrowserCandidates = browsersTask.Result,
+            ScreenCaptures = screenCaptures,
+            TaskMemory = taskMemory,
+            PreviousExecutionSummary = previousExecutionSummary,
+            DisplayCount = screenCaptures.Count,
+            ActiveWindowUiSummary = activeWindowUiSummary,
+            TargetWindowUiSummary = targetWindowUiSummary,
+            KnownWorkflowStates = targetWindowUiSummary?.KnownWorkflowStates
+                ?? activeWindowUiSummary?.KnownWorkflowStates
+                ?? []
+        };
+    }
+
+    private async Task<List<InstalledApp>> FindInstalledAppMatchesAsync(
+        IReadOnlyList<string> likelyMentionedApps,
+        CancellationToken cancellationToken)
+    {
+        List<InstalledApp> installedAppMatches = [];
+        foreach (string appQuery in likelyMentionedApps)
+        {
+            IReadOnlyList<InstalledApp> matches = await installedAppCatalogService.FindMatchingAppsAsync(appQuery, cancellationToken);
+            foreach (InstalledApp match in matches)
+            {
+                if (!installedAppMatches.Any(installedApp =>
+                        string.Equals(installedApp.DisplayName, match.DisplayName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    installedAppMatches.Add(match);
+                }
+            }
+        }
+
+        return installedAppMatches;
+    }
+
+    private static WindowInfo? ResolveTargetWindow(
+        IReadOnlyList<WindowInfo> openWindows,
+        WindowInfo? foregroundWindow,
+        IReadOnlyList<string> likelyMentionedApps,
+        TaskMemory taskMemory)
+    {
+        foreach (string candidateName in likelyMentionedApps
+                     .Append(taskMemory.ActiveAppName)
+                     .Append(taskMemory.ActiveWindowTitle)
+                     .Where(candidateName => !string.IsNullOrWhiteSpace(candidateName)))
+        {
+            WindowInfo? matchedWindow = openWindows.FirstOrDefault(windowInfo =>
+                windowInfo.ProcessName.Contains(candidateName, StringComparison.OrdinalIgnoreCase)
+                || windowInfo.Title.Contains(candidateName, StringComparison.OrdinalIgnoreCase));
+
+            if (matchedWindow is not null)
+            {
+                return matchedWindow;
+            }
+        }
+
+        return foregroundWindow;
+    }
+
+    private static IReadOnlyList<BrowserInfo> BuildBrowserCandidates()
+    {
+        string defaultBrowserName = GetDefaultBrowserName();
+        List<BrowserInfo> browsers = [];
+
+        (string Name, string[] Paths)[] knownBrowsers =
+        [
+            ("Brave Browser", [
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"BraveSoftware\Brave-Browser\Application\brave.exe"),
+                @"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+            ]),
+            ("Google Chrome", [
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Google\Chrome\Application\chrome.exe"),
+                @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            ]),
+            ("Microsoft Edge", [
+                @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            ]),
+            ("Firefox", [
+                @"C:\Program Files\Mozilla Firefox\firefox.exe",
+                @"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
+            ]),
+        ];
+
+        HashSet<string> runningProcessNames = new(
+            Process.GetProcesses().Select(p => p.ProcessName.ToLowerInvariant()),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach ((string name, string[] paths) in knownBrowsers)
+        {
+            string? exePath = paths.FirstOrDefault(File.Exists);
+            if (exePath is null)
+            {
+                continue;
+            }
+
+            string processName = Path.GetFileNameWithoutExtension(exePath).ToLowerInvariant();
+            browsers.Add(new BrowserInfo
+            {
+                Name = name,
+                ExecutablePath = exePath,
+                IsDefault = string.Equals(defaultBrowserName, name, StringComparison.OrdinalIgnoreCase)
+                    || defaultBrowserName.Contains(processName, StringComparison.OrdinalIgnoreCase),
+                IsRunning = runningProcessNames.Contains(processName)
+            });
+        }
+
+        return browsers;
+    }
+
+    private static string GetDefaultBrowserName()
+    {
+        try
+        {
+            using RegistryKey? userChoiceKey = Registry.CurrentUser.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice");
+            string? progId = userChoiceKey?.GetValue("ProgId") as string;
+            if (progId is null)
+            {
+                return "";
+            }
+
+            if (progId.Contains("Chrome", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Google Chrome";
+            }
+
+            if (progId.Contains("Brave", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Brave Browser";
+            }
+
+            if (progId.Contains("Edge", StringComparison.OrdinalIgnoreCase) || progId.Contains("MSEdge", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Microsoft Edge";
+            }
+
+            if (progId.Contains("Firefox", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Firefox";
+            }
+
+            return progId;
+        }
+        catch
+        {
+            return "";
+        }
+    }
+}

@@ -1,0 +1,85 @@
+# Clicky Windows - Agent Instructions
+
+## Overview
+
+This repository contains the standalone Windows Clicky system.
+
+It includes:
+
+- `Clicky.Windows/` - the WPF desktop assistant app
+- `worker/` - the Cloudflare Worker proxy used for Anthropic, ElevenLabs, and AssemblyAI access
+
+## Architecture
+
+- **Desktop App**: WPF / .NET 8 Windows application
+- **Pattern**: MVVM-style state flow with a central `ConversationOrchestrator`
+- **Speech-to-Text**: AssemblyAI streaming via Worker, plus local fallback providers
+- **Planning/Reasoning**: Anthropic via Worker `/plan` and `/chat`
+- **Text-to-Speech**: ElevenLabs via Worker `/tts`
+- **Overlay**: companion cursor + response overlay rendered in its own window
+- **Automation**: Windows UI Automation, calibrated visible-target clicks, browser/page executors, workflow library
+- **Memory**: scoped turn/task/preference memory with context-window trimming
+
+## Key Directories
+
+- `Clicky.Windows/Configuration/` - settings and runtime config
+- `Clicky.Windows/Contracts/` - service contracts
+- `Clicky.Windows/Core/` - main orchestration
+- `Clicky.Windows/Models/` - planning, desktop, assistant, and memory models
+- `Clicky.Windows/Services/` - assistant, chat, automation, overlay, transcription, and execution services
+- `worker/src/` - Worker proxy implementation
+
+## Build & Run
+
+### Windows app
+
+```powershell
+dotnet build "Clicky.Windows/Clicky.Windows.csproj"
+dotnet run --project "Clicky.Windows/Clicky.Windows.csproj"
+```
+
+### Worker
+
+```powershell
+cd worker
+npm install
+npx wrangler dev
+```
+
+## Worker Secrets
+
+Local Worker development uses `worker/.dev.vars`:
+
+```env
+ANTHROPIC_API_KEY=...
+ASSEMBLYAI_API_KEY=...
+ELEVENLABS_API_KEY=...
+```
+
+`worker/wrangler.toml` also contains:
+
+- `ELEVENLABS_VOICE_ID`
+
+## Current Priorities
+
+1. Windows interaction reliability across apps and browsers
+2. Cross-display click calibration and verification
+3. Context scoping and token reduction
+4. Typed assistant mode, learning overlays, and richer study/coding flows
+
+## Current Known Gaps
+
+- browser scrolling and visible-target clicking still need deeper hardening
+- Outlook workflows still need more live reliability work across variants
+- VS Code visible target selection can still miss in some layouts
+- typed assistant mode is not implemented yet
+- movable written learning overlays are not implemented yet
+- browser-learning flows like Codecademy study planning are not implemented yet
+
+## Conventions
+
+- Prefer clarity over brevity in names
+- Use `apply_patch` for manual file edits
+- Keep changes tightly scoped to the request
+- Verify Windows changes with `dotnet build`
+- Do not commit local secrets or `.dev.vars`

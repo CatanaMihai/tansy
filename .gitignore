@@ -1,0 +1,17 @@
+bin/
+obj/
+.tmp-build/
+
+worker/node_modules/
+worker/.wrangler/
+worker/.dev.vars
+
+Clicky.Windows/bin/
+Clicky.Windows/obj/
+
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.log

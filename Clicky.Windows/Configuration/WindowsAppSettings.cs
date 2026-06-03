@@ -1,0 +1,19 @@
+namespace Clicky.Windows.Configuration;
+
+public sealed class WindowsAppSettings
+{
+    public string RuntimeMode { get; init; } = "worker";
+    public string WorkerBaseUrl { get; init; } = WorkerProxyOptions.DefaultBaseUrl;
+    public string OllamaBaseUrl { get; init; } = "http://127.0.0.1:11434";
+    public string OllamaModel { get; init; } = "llava:7b";
+    public string WhisperExecutablePath { get; init; } = "";
+    public string WhisperModelPath { get; init; } = "";
+    public string WhisperLanguage { get; init; } = "en";
+    public string LocalTtsVoiceName { get; init; } = "";
+
+    // Hybrid interaction (plan §5). Push-to-talk always remains; these are opt-in.
+    public bool WakeWordEnabled { get; init; } = false;
+    public string WakeWord { get; init; } = "clicky";
+    public bool ContinuousConversationEnabled { get; init; } = true;
+    public int ContinuousTimeoutSeconds { get; init; } = 8;
+}

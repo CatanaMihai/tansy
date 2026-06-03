@@ -1,0 +1,160 @@
+using Clicky.Windows.Configuration;
+using Clicky.Windows.Contracts;
+using Clicky.Windows.Core;
+using Clicky.Windows.Services.Audio;
+using Clicky.Windows.Services.Assistant;
+using Clicky.Windows.Services.Chat;
+using Clicky.Windows.Services.Desktop;
+using Clicky.Windows.Services.Desktop.Interaction;
+using Clicky.Windows.Services.Overlay;
+using Clicky.Windows.Services.Permissions;
+using Clicky.Windows.Services.ScreenCapture;
+using Clicky.Windows.Services.Shortcuts;
+using Clicky.Windows.Services.Speech;
+using Clicky.Windows.Services.Transcription;
+using Clicky.Windows.Services.Tray;
+using Clicky.Windows.ViewModels;
+using Clicky.Windows.Infrastructure;
+using System.Windows;
+
+namespace Clicky.Windows;
+
+public partial class App : System.Windows.Application
+{
+    private MainWindow? mainWindow;
+    private TrayIconManager? trayIconManager;
+    private WindowsAppSettingsStore? windowsAppSettingsStore;
+
+    public App()
+    {
+    }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        RegisterGlobalExceptionHandlers();
+
+        windowsAppSettingsStore = new WindowsAppSettingsStore();
+        RuntimeConfiguration runtimeConfiguration = WorkerProxyOptions.Load(windowsAppSettingsStore);
+        WorkerProxyOptions workerProxyOptions = runtimeConfiguration.WorkerProxyOptions;
+        LocalRuntimeOptions localRuntimeOptions = runtimeConfiguration.LocalRuntimeOptions;
+        RuntimeCapabilityProfileService runtimeCapabilityProfileService = new(runtimeConfiguration.RuntimeMode);
+        MemoryStore memoryStore = new(windowsAppSettingsStore.SettingsDirectoryPath);
+        SpeechUnderstandingService speechUnderstandingService = new();
+        IntentGateService intentGateService = new();
+        ContextWindowPolicyService contextWindowPolicyService = new();
+
+        IScreenCaptureService screenCaptureService = new WindowsScreenCaptureService();
+        IGlobalPushToTalkService globalPushToTalkService = new GlobalPushToTalkService();
+        IOverlayPointerService overlayPointerService = new OverlayPointerService();
+        IPermissionService permissionService = new WindowsPermissionService();
+
+        IWindowInventoryService windowInventoryService = new WindowInventoryService();
+        IInstalledAppCatalogService installedAppCatalogService = new InstalledAppCatalogService();
+        IMediaSessionService mediaSessionService = new MediaSessionService();
+        ISystemControlService systemControlService = new SystemControlService();
+        IUiAutomationService uiAutomationService = new WindowsUiAutomationService();
+        IApplicationWorkflowLibrary applicationWorkflowLibrary = new ApplicationWorkflowLibrary();
+
+        IDesktopStateService desktopStateService = new DesktopStateService(
+            windowInventoryService,
+            installedAppCatalogService,
+            mediaSessionService,
+            systemControlService,
+            uiAutomationService);
+
+        IDesktopActionExecutor desktopActionExecutor = new DesktopActionExecutor(
+            mediaSessionService,
+            systemControlService,
+            installedAppCatalogService,
+            windowInventoryService,
+            uiAutomationService,
+            applicationWorkflowLibrary);
+
+        IChatClient chatClient;
+        ISpeechPlaybackClient speechPlaybackClient;
+        ITranscriptionProvider transcriptionProvider;
+        IDesktopPlanningClient desktopPlanningClient;
+
+        if (runtimeConfiguration.RuntimeMode == "local")
+        {
+            chatClient = new LocalOllamaChatClient(localRuntimeOptions);
+            speechPlaybackClient = new WindowsSpeechPlaybackClient(localRuntimeOptions);
+            transcriptionProvider = new LocalWhisperCliTranscriptionProvider(localRuntimeOptions);
+            desktopPlanningClient = new LocalOllamaDesktopPlanningClient(localRuntimeOptions);
+        }
+        else
+        {
+            chatClient = new ClaudeChatClient(workerProxyOptions);
+            speechPlaybackClient = new ElevenLabsSpeechPlaybackClient(workerProxyOptions);
+            transcriptionProvider = new AssemblyAIStreamingTranscriptionProvider(workerProxyOptions);
+            desktopPlanningClient = new ClaudeDesktopPlanningClient(workerProxyOptions);
+        }
+
+        IWakeWordService? wakeWordService = runtimeConfiguration.InteractionOptions.WakeWordEnabled
+            ? new WindowsSpeechWakeWordService(runtimeConfiguration.InteractionOptions.WakeWord)
+            : null;
+
+        ConversationOrchestrator conversationOrchestrator = new(
+            desktopPlanningClient,
+            chatClient,
+            transcriptionProvider,
+            speechPlaybackClient,
+            screenCaptureService,
+            globalPushToTalkService,
+            overlayPointerService,
+            permissionService,
+            desktopStateService,
+            desktopActionExecutor,
+            speechUnderstandingService,
+            memoryStore,
+            intentGateService,
+            contextWindowPolicyService,
+            runtimeCapabilityProfileService.CurrentProfile,
+            wakeWordService,
+            runtimeConfiguration.InteractionOptions,
+            runtimeConfiguration.RuntimeMode == "local" ? localRuntimeOptions.OllamaBaseUrl : workerProxyOptions.BaseUrl,
+            runtimeConfiguration.RuntimeMode == "local"
+                ? $"Local mode via Ollama model {localRuntimeOptions.OllamaModel}"
+                : workerProxyOptions.SourceDescription);
+
+        MainWindowViewModel mainWindowViewModel = new(
+            conversationOrchestrator,
+            runtimeConfiguration,
+            windowsAppSettingsStore);
+
+        mainWindow = new MainWindow();
+        mainWindow.Initialize(mainWindowViewModel, conversationOrchestrator);
+        mainWindow.Show();
+        mainWindow.Activate();
+
+        trayIconManager = new TrayIconManager(mainWindow, conversationOrchestrator);
+        trayIconManager.Initialize();
+    }
+
+    private void RegisterGlobalExceptionHandlers()
+    {
+        DispatcherUnhandledException += (_, eventArgs) =>
+        {
+            ClickyWindowsLogger.LogException("DispatcherUnhandledException", eventArgs.Exception);
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
+        {
+            if (eventArgs.ExceptionObject is Exception exception)
+            {
+                ClickyWindowsLogger.LogException("AppDomainUnhandledException", exception);
+            }
+            else
+            {
+                ClickyWindowsLogger.Log($"AppDomainUnhandledException: {eventArgs.ExceptionObject}");
+            }
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
+        {
+            ClickyWindowsLogger.LogException("TaskSchedulerUnobservedTaskException", eventArgs.Exception);
+            eventArgs.SetObserved();
+        };
+    }
+}

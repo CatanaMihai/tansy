@@ -1,0 +1,93 @@
+# Clicky for Windows
+
+This is a standalone Windows-only Clicky repository, extracted from the mixed macOS/Windows project so it can evolve independently.
+
+## Included
+
+- `Clicky.Windows/` - the native Windows desktop companion app
+- `worker/` - the Cloudflare Worker proxy used by the Windows app
+- `KNOWN_ISSUES_WINDOWS.md` - current Windows-specific gaps and follow-up work
+- `AGENTS.md` - coding-agent instructions for this extracted repo
+
+## What Was Excluded
+
+The standalone repo intentionally leaves out:
+
+- macOS source and Xcode project files
+- existing build output (`bin/`, `obj/`)
+- local Worker secrets (`worker/.dev.vars`)
+- local Wrangler state (`worker/.wrangler/`)
+
+## Windows App
+
+### Build
+
+```powershell
+dotnet build "Clicky.Windows/Clicky.Windows.csproj"
+```
+
+### Run
+
+```powershell
+dotnet run --project "Clicky.Windows/Clicky.Windows.csproj"
+```
+
+## Worker
+
+### Install
+
+```powershell
+cd worker
+npm install
+```
+
+### Local secrets
+
+Create `worker/.dev.vars` with:
+
+```env
+ANTHROPIC_API_KEY=...
+ASSEMBLYAI_API_KEY=...
+ELEVENLABS_API_KEY=...
+```
+
+The Worker also expects `ELEVENLABS_VOICE_ID` in `worker/wrangler.toml`.
+
+### Local dev
+
+```powershell
+cd worker
+npx wrangler dev
+```
+
+## Windows App Configuration
+
+The Windows app checks worker URLs in this order:
+
+1. `CLICKY_WINDOWS_WORKER_BASE_URL`
+2. `CLICKY_WORKER_BASE_URL`
+3. `%LOCALAPPDATA%\\Clicky\\windows-settings.json`
+
+Example settings file:
+
+```json
+{
+  "runtimeMode": "cloud",
+  "workerBaseUrl": "http://localhost:8787"
+}
+```
+
+## Suggested New Repo Setup
+
+From this folder:
+
+```powershell
+git init
+git add .
+git commit -m "Initial Windows Clicky extraction"
+```
+
+## Notes
+
+- The Windows app build was verified successfully from this standalone root before cleanup.
+- `worker/.dev.vars` is intentionally excluded. Copy `worker/.dev.vars.example` and fill in your local keys.

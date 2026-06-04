@@ -11,6 +11,8 @@ public sealed class WorkerProxyOptions
     public string PlanUrl => $"{BaseUrl.TrimEnd('/')}/plan";
     public string TtsUrl => $"{BaseUrl.TrimEnd('/')}/tts";
     public string TranscribeTokenUrl => $"{BaseUrl.TrimEnd('/')}/transcribe-token";
+    public string CalendarReadUrl => $"{BaseUrl.TrimEnd('/')}/calendar/read";
+    public string EmailReadUrl => $"{BaseUrl.TrimEnd('/')}/email/read";
 
     public static RuntimeConfiguration Load(WindowsAppSettingsStore windowsAppSettingsStore)
     {
@@ -57,7 +59,11 @@ public sealed class WorkerProxyOptions
                 WhisperExecutablePath = windowsAppSettings.WhisperExecutablePath,
                 WhisperModelPath = windowsAppSettings.WhisperModelPath,
                 WhisperLanguage = windowsAppSettings.WhisperLanguage,
-                LocalTtsVoiceName = windowsAppSettings.LocalTtsVoiceName
+                TtsProvider = windowsAppSettings.TtsProvider,
+                LocalTtsVoiceName = windowsAppSettings.LocalTtsVoiceName,
+                PiperExecutablePath = windowsAppSettings.PiperExecutablePath,
+                PiperModelPath = windowsAppSettings.PiperModelPath,
+                PiperSpeakerId = windowsAppSettings.PiperSpeakerId
             },
             InteractionOptions = new AssistantInteractionOptions
             {

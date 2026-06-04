@@ -6,9 +6,11 @@ namespace Clicky.Windows.Contracts;
 
 public interface IIntentGateService
 {
-    IntentGateDecision Evaluate(
+    Task<IntentGateDecision> EvaluateAsync(
         SpeechUnderstandingResult speechUnderstandingResult,
         DesktopObservation observation,
         TaskMemory taskMemory,
-        bool isContinuousConversationRunning);
+        LongTermMemory longTermMemory,
+        bool isContinuousConversationRunning,
+        CancellationToken cancellationToken);
 }

@@ -9,4 +9,7 @@ public sealed class LongTermMemory
     public List<string> RecentTasks { get; set; } = [];
     public string PreferredBrowser { get; set; } = "";
     public string PreferredMusicApp { get; set; } = "";
+    public string PreferredMusicSource { get; set; } = "";
+    public bool CalendarConnectorConfigured { get; set; }
+    public bool EmailConnectorConfigured { get; set; }
 }

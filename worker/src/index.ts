@@ -9,6 +9,8 @@
  *   POST /plan            -> Anthropic Messages API with planner model selection
  *   POST /tts             -> ElevenLabs TTS API
  *   POST /transcribe-token -> AssemblyAI temp websocket token
+ *   POST /calendar/read   -> Connector-backed calendar read proxy
+ *   POST /email/read      -> Connector-backed email read proxy
  */
 
 interface Env {
@@ -18,6 +20,10 @@ interface Env {
   ASSEMBLYAI_API_KEY: string;
   ANTHROPIC_FAST_PLANNER_MODEL?: string;
   ANTHROPIC_DEEP_REASONER_MODEL?: string;
+  CONNECTOR_BASE_URL?: string;
+  CONNECTOR_API_KEY?: string;
+  CONNECTOR_CALENDAR_PATH?: string;
+  CONNECTOR_EMAIL_PATH?: string;
 }
 
 export default {
@@ -43,6 +49,24 @@ export default {
 
       if (url.pathname === "/transcribe-token") {
         return await handleTranscribeToken(env);
+      }
+
+      if (url.pathname === "/calendar/read") {
+        return await handleConnectorRead(request, env, {
+          routeName: "/calendar/read",
+          connectorPath: env.CONNECTOR_CALENDAR_PATH ?? "/calendar/read",
+          unavailableSpokenResponse: "i can't read your calendar directly yet because no calendar connector is configured.",
+          unavailableSummary: "calendar connector unavailable"
+        });
+      }
+
+      if (url.pathname === "/email/read") {
+        return await handleConnectorRead(request, env, {
+          routeName: "/email/read",
+          connectorPath: env.CONNECTOR_EMAIL_PATH ?? "/email/read",
+          unavailableSpokenResponse: "i can't read your email directly yet because no email connector is configured.",
+          unavailableSummary: "email connector unavailable"
+        });
       }
     } catch (error) {
       console.error(`[${url.pathname}] Unhandled error:`, error);
@@ -182,6 +206,72 @@ async function handleTTS(request: Request, env: Env): Promise<Response> {
     status: response.status,
     headers: {
       "content-type": response.headers.get("content-type") || "audio/mpeg",
+    },
+  });
+}
+
+async function handleConnectorRead(
+  request: Request,
+  env: Env,
+  options: {
+    routeName: string;
+    connectorPath: string;
+    unavailableSpokenResponse: string;
+    unavailableSummary: string;
+  }
+): Promise<Response> {
+  if (!env.CONNECTOR_BASE_URL) {
+    return Response.json(
+      {
+        wasSuccessful: false,
+        isConnectorConfigured: false,
+        spokenResponse: options.unavailableSpokenResponse,
+        summary: options.unavailableSummary
+      },
+      { status: 200 }
+    );
+  }
+
+  const baseUrl = env.CONNECTOR_BASE_URL.replace(/\/+$/, "");
+  const connectorPath = options.connectorPath.startsWith("/")
+    ? options.connectorPath
+    : `/${options.connectorPath}`;
+  const upstreamUrl = `${baseUrl}${connectorPath}`;
+  const body = await request.text();
+
+  const headers = new Headers({
+    "content-type": "application/json",
+  });
+
+  if (env.CONNECTOR_API_KEY) {
+    headers.set("authorization", `Bearer ${env.CONNECTOR_API_KEY}`);
+  }
+
+  const response = await fetch(upstreamUrl, {
+    method: "POST",
+    headers,
+    body,
+  });
+
+  if (!response.ok) {
+    const errorBody = await response.text();
+    console.error(`[${options.routeName}] Connector API error ${response.status}: ${errorBody}`);
+    return Response.json(
+      {
+        wasSuccessful: false,
+        isConnectorConfigured: true,
+        spokenResponse: `i reached the connector for ${options.routeName}, but it returned an error.`,
+        summary: `connector read failed with status ${response.status}`
+      },
+      { status: response.status }
+    );
+  }
+
+  return new Response(response.body, {
+    status: response.status,
+    headers: {
+      "content-type": response.headers.get("content-type") || "application/json",
+      "cache-control": "no-cache",
     },
   });
 }

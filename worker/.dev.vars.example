@@ -1,3 +1,13 @@
 ANTHROPIC_API_KEY=
 ASSEMBLYAI_API_KEY=
 ELEVENLABS_API_KEY=
+ELEVENLABS_VOICE_ID=
+ANTHROPIC_FAST_PLANNER_MODEL=
+ANTHROPIC_DEEP_REASONER_MODEL=
+
+# Optional connector-backed read services for calendar/email.
+# Point these at your own upstream connector/API service.
+CONNECTOR_BASE_URL=
+CONNECTOR_API_KEY=
+CONNECTOR_CALENDAR_PATH=/calendar/read
+CONNECTOR_EMAIL_PATH=/email/read

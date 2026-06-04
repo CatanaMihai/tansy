@@ -3,6 +3,7 @@ using Clicky.Windows.Infrastructure;
 using Clicky.Windows.Models.Desktop;
 using Clicky.Windows.Services.Desktop.Executors;
 using Clicky.Windows.Services.Desktop.Interaction;
+using Clicky.Windows.Services.Overlay;
 
 namespace Clicky.Windows.Services.Desktop;
 
@@ -14,6 +15,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
     private readonly MediaControlExecutor mediaControl;
     private readonly SystemSettingsExecutor systemSettings;
     private readonly IApplicationInteractionExecutor applicationInteractionExecutor;
+    private readonly NoteOverlayService? noteOverlayService;
 
     public DesktopActionExecutor(
         IMediaSessionService mediaSessionService,
@@ -21,7 +23,8 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
         IInstalledAppCatalogService installedAppCatalogService,
         IWindowInventoryService windowInventoryService,
         IUiAutomationService uiAutomationService,
-        IApplicationWorkflowLibrary applicationWorkflowLibrary)
+        IApplicationWorkflowLibrary applicationWorkflowLibrary,
+        NoteOverlayService? noteOverlayService = null)
     {
         windowManagement = new WindowManagementExecutor(installedAppCatalogService);
         textEntry = new TextEntryExecutor();
@@ -33,6 +36,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             applicationWorkflowLibrary,
             windowInventoryService,
             textEntry);
+        this.noteOverlayService = noteOverlayService;
     }
 
     public async Task<DesktopExecutionResult> ExecutePlanAsync(
@@ -126,7 +130,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             DesktopActionType.close_window => windowManagement.CloseWindow(action, observation),
             DesktopActionType.open_url => browserNavigation.OpenUrl(action, observation),
             DesktopActionType.browser_search => browserNavigation.BrowserSearch(action, observation),
-            DesktopActionType.browser_open_youtube_video => browserNavigation.OpenYouTubeVideo(action, observation),
+            DesktopActionType.browser_open_youtube_video => await browserNavigation.OpenYouTubeVideoAsync(action, observation, cancellationToken),
             DesktopActionType.switch_browser_tab => browserNavigation.SwitchBrowserTab(action, observation),
             DesktopActionType.click_visible_target => await ExecuteVisibleTarget(action, observation, cancellationToken),
             DesktopActionType.scroll_surface => browserNavigation.ScrollSurface(action, observation),
@@ -143,6 +147,8 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             DesktopActionType.set_focused_text => await applicationInteractionExecutor.ExecuteAsync(action, observation, cancellationToken),
             DesktopActionType.select_app_command => await applicationInteractionExecutor.ExecuteAsync(action, observation, cancellationToken),
             DesktopActionType.run_app_workflow => await applicationInteractionExecutor.ExecuteAsync(action, observation, cancellationToken),
+            DesktopActionType.show_note => ExecuteShowNote(action),
+            DesktopActionType.browser_read_page => ExecuteBrowserReadPage(action, observation),
             _ => new DesktopExecutionResult
             {
                 WasSuccessful = false,
@@ -150,6 +156,54 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
                 FailedActionType = action.ActionType.ToString(),
                 FailureReason = "unknown action type"
             }
+        };
+    }
+
+    private DesktopExecutionResult ExecuteShowNote(DesktopAction action)
+    {
+        string title = action.Target?.ElementName ?? "Clicky Note";
+        string content = action.Text ?? "";
+
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return new DesktopExecutionResult
+            {
+                WasSuccessful = false,
+                SpokenOutcome = "i had no content to show in a note.",
+                FailedActionType = action.ActionType.ToString(),
+                FailureReason = "no note content"
+            };
+        }
+
+        noteOverlayService?.ShowNote(title, content);
+        ClickyWindowsLogger.Log($"DesktopActionExecutor: showed note overlay '{title}'.");
+        return new DesktopExecutionResult
+        {
+            WasSuccessful = true,
+            SpokenOutcome = "i've placed the notes on your screen.",
+            VerificationSummary = "note overlay shown."
+        };
+    }
+
+    private static DesktopExecutionResult ExecuteBrowserReadPage(DesktopAction action, DesktopObservation observation)
+    {
+        if (observation.BrowserPage is null)
+        {
+            return new DesktopExecutionResult
+            {
+                WasSuccessful = false,
+                SpokenOutcome = "i couldn't read the browser page — make sure a browser is in the foreground.",
+                FailedActionType = action.ActionType.ToString(),
+                FailureReason = "no browser page snapshot available"
+            };
+        }
+
+        ClickyWindowsLogger.Log($"DesktopActionExecutor: browser_read_page captured '{observation.BrowserPage.PageTitle}'.");
+        return new DesktopExecutionResult
+        {
+            WasSuccessful = true,
+            SpokenOutcome = $"i read the page '{observation.BrowserPage.PageTitle}'.",
+            VerificationSummary = $"browser page snapshot captured: {observation.BrowserPage.PageTitle}"
         };
     }
 

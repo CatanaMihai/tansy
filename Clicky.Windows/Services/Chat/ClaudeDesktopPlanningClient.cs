@@ -84,6 +84,8 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         set_focused_text    - set text in a specific focused or resolved UI element
         select_app_command  - trigger a named app command such as "blank document" or "new tab"
         run_app_workflow    - run a deterministic workflow like word_new_document
+        show_note           - show a movable on-screen note overlay; put content in action.text and title in target.elementName
+        browser_read_page   - read the current browser page content (already captured in desktop state if browser is active)
 
         === HIGH-VALUE WORKFLOWS ===
         word_new_document
@@ -91,7 +93,10 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         browser_new_tab
         outlook_new_email_draft
         outlook_new_calendar_event
-        vscode_quick_open
+        outlook_fill_email_fields   - fill To/Subject/Body in an open email; put "to|subject|body" pipe-separated in action.text
+        outlook_fill_calendar_fields - fill Subject/StartDate/StartTime/EndTime in an open calendar event; put "title|date|start|end" pipe-separated in action.text
+        whatsapp_open_chat          - open a WhatsApp chat with a contact; put contact name in action.text
+        vscode_quick_open           - open VS Code quick open; optionally put file name in action.text to auto-type it
 
         === UI TARGET FIELDS ===
         - target.elementName: visible windows UI label like "Blank document"
@@ -124,7 +129,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         - for "switch to / bring up / open the X tab" (a browser tab, possibly a BACKGROUND tab you cannot see): prefer switch_browser_tab with target.kind="window", target.appName set to the browser (e.g. "brave"), and target.elementName or target.windowTitle set to the most distinctive few words of the tab you want
         - for "go to X.com" -> open_url with https://x.com
         - for "search for X" -> browser_search
-        - for "play X on youtube" -> browser_open_youtube_video
+        - for "play X on youtube" -> browser_open_youtube_video and assume the executor will try to open the first playable result directly
         - for "scroll down", "scroll up", "scroll the page", or "scroll this tab" -> prefer scroll_surface or press_keys with PageDown, PageUp, Space, or Shift+Space. do NOT open_url or search
         - for "play X in spotify/apple music" -> play_media_query
         - for "turn up/down volume by N" -> set_system_volume with volumeDelta
@@ -142,6 +147,18 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         - if the request is purely conversational, return empty actions and answer in spokenResponse
         - spokenResponse should be short, lowercase, friendly, and describe the action or answer
         - if pointing would help, set pointInstruction to "[POINT:x,y:label:screenN]" using the transmitted screenshot pixel coordinates for that screen image
+        - if the user says "help me learn this", "plan my learning", "what should i study", or similar while a browser is active, use browser_read_page (or rely on the "current browser page" section already in desktop state) to understand the page, then generate a short daily study plan and show it with show_note
+        - for "scroll to the top" -> scroll_surface with action.text="top"
+        - for "scroll to the bottom" -> scroll_surface with action.text="bottom"
+        - for "show me a note", "put a note on screen", or "write this on my screen" -> show_note with the content in action.text
+        - only add show_note for explicit teaching, explanation, planning, study, checklist, or note-taking intents. do NOT add show_note for routine answers, short facts, confirmations, or action-oriented requests like music/calendar/email
+        - for "what's on my calendar", "what meetings do i have", "what emails are unread", or similar read-only calendar/email questions -> return empty actions and answer conversationally because a direct read skill may already have handled it
+        - for "fill this email" / "fill the to field" / "set the subject" when outlook email is open -> run_app_workflow with outlook_fill_email_fields, put "to|subject|body" pipe-separated in action.text
+        - for "open a chat with [name]" in whatsapp -> run_app_workflow with whatsapp_open_chat and contact name in action.text
+        - for "save [this] [file/document]" without a new name -> run_app_workflow with save_file; if the user gave a filename put it in action.text
+        - for "save as [name]" or "save [file] as [name]" -> run_app_workflow with save_file_as, put the desired filename (including extension if mentioned) in action.text
+        - for "close [this] file/document/tab" -> run_app_workflow with close_file
+        - NEVER use bare press_keys ctrl+s for saving when the user mentions a filename — always use save_file or save_file_as workflow so the save dialog can be handled
         """;
 
     private readonly HttpClient httpClient;
@@ -526,6 +543,8 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
             filteredActions.Add(action);
         }
 
+        filteredActions = ApplyNoteOverlayGuard(filteredActions, interpretedUserGoal, resolvedContextSummary);
+
         if (parsedPoint is { } fallbackPoint
             && ShouldForceVisibleClick(filteredActions, interpretedUserGoal, resolvedContextSummary))
         {
@@ -590,6 +609,35 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
             or DesktopActionType.click_visible_target
             or DesktopActionType.interact_with_app
             or DesktopActionType.select_app_command;
+    }
+
+    private static List<DesktopAction> ApplyNoteOverlayGuard(
+        List<DesktopAction> actions,
+        string interpretedUserGoal,
+        string resolvedContextSummary)
+    {
+        if (actions.All(action => action.ActionType != DesktopActionType.show_note))
+        {
+            return actions;
+        }
+
+        string combinedText = $"{interpretedUserGoal} {resolvedContextSummary}".ToLowerInvariant();
+        bool shouldKeepNote =
+            combinedText.Contains("teach", StringComparison.Ordinal)
+            || combinedText.Contains("explain", StringComparison.Ordinal)
+            || combinedText.Contains("study", StringComparison.Ordinal)
+            || combinedText.Contains("plan", StringComparison.Ordinal)
+            || combinedText.Contains("checklist", StringComparison.Ordinal)
+            || combinedText.Contains("summary", StringComparison.Ordinal)
+            || combinedText.Contains("note", StringComparison.Ordinal)
+            || combinedText.Contains("learn", StringComparison.Ordinal);
+
+        if (shouldKeepNote)
+        {
+            return actions;
+        }
+
+        return actions.Where(action => action.ActionType != DesktopActionType.show_note).ToList();
     }
 
     private static DesktopAction CloneActionWithCoordinates(
@@ -815,6 +863,26 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
             foreach (string workflowState in observation.KnownWorkflowStates)
             {
                 stringBuilder.AppendLine($"  - {workflowState}");
+            }
+        }
+
+        if (observation.BrowserPage is { } page && !string.IsNullOrWhiteSpace(page.PageTitle))
+        {
+            stringBuilder.AppendLine("=== current browser page ===");
+            stringBuilder.AppendLine($"title: {page.PageTitle}");
+            if (!string.IsNullOrWhiteSpace(page.PageUrl))
+            {
+                stringBuilder.AppendLine($"url: {page.PageUrl}");
+            }
+
+            if (page.HeadingHierarchy.Count > 0)
+            {
+                stringBuilder.AppendLine($"headings: {string.Join(" > ", page.HeadingHierarchy.Take(8))}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(page.VisibleTextContent))
+            {
+                stringBuilder.AppendLine($"visible text (first 1500 chars): {page.VisibleTextContent[..Math.Min(page.VisibleTextContent.Length, 1500)]}");
             }
         }
 

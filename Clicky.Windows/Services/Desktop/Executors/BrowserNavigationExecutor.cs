@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Clicky.Windows.Contracts;
@@ -12,6 +14,7 @@ namespace Clicky.Windows.Services.Desktop.Executors;
 
 public sealed class BrowserNavigationExecutor
 {
+    private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
     private readonly IWindowInventoryService windowInventoryService;
 
     public BrowserNavigationExecutor(IWindowInventoryService windowInventoryService)
@@ -47,7 +50,7 @@ public sealed class BrowserNavigationExecutor
         return LaunchUrl(url, action, observation);
     }
 
-    public DesktopExecutionResult OpenYouTubeVideo(DesktopAction action, DesktopObservation observation)
+    public async Task<DesktopExecutionResult> OpenYouTubeVideoAsync(DesktopAction action, DesktopObservation observation, CancellationToken cancellationToken)
     {
         string query = action.Query ?? action.Url ?? "";
         string url;
@@ -58,7 +61,8 @@ public sealed class BrowserNavigationExecutor
         }
         else if (!string.IsNullOrWhiteSpace(query))
         {
-            url = $"https://www.youtube.com/results?search_query={Uri.EscapeDataString(query)}";
+            string? firstVideoUrl = await TryResolveFirstYouTubeVideoUrlAsync(query, cancellationToken);
+            url = firstVideoUrl ?? $"https://www.youtube.com/results?search_query={Uri.EscapeDataString(query)}";
         }
         else
         {
@@ -155,15 +159,36 @@ public sealed class BrowserNavigationExecutor
         SetForegroundWindow(targetWindow.Handle);
         Thread.Sleep(120);
 
-        string[] keysToSend = action.Keys is { Length: > 0 }
-            ? action.Keys
-            : ResolveScrollKeys(action);
+        string direction = $"{action.Text} {action.Query} {action.AppCommandName}".ToLowerInvariant();
 
         try
         {
-            SendKeys.SendWait(string.Concat(keysToSend.Select(ConvertKeyToSendKeysToken)));
-            ClickyWindowsLogger.Log($"BrowserNavigationExecutor: scrolled surface using keys {string.Join(", ", keysToSend)}.");
-            return Success("scrolled the current page.");
+            if (direction.Contains("top", StringComparison.Ordinal) || direction.Contains("beginning", StringComparison.Ordinal))
+            {
+                SendKeys.SendWait("^{HOME}");
+                ClickyWindowsLogger.Log("BrowserNavigationExecutor: scrolled to top.");
+                return Success("scrolled to the top of the page.");
+            }
+
+            if (direction.Contains("bottom", StringComparison.Ordinal) || direction.Contains("end", StringComparison.Ordinal))
+            {
+                SendKeys.SendWait("^{END}");
+                ClickyWindowsLogger.Log("BrowserNavigationExecutor: scrolled to bottom.");
+                return Success("scrolled to the bottom of the page.");
+            }
+
+            if (action.Keys is { Length: > 0 })
+            {
+                SendKeys.SendWait(string.Concat(action.Keys.Select(ConvertKeyToSendKeysToken)));
+                ClickyWindowsLogger.Log($"BrowserNavigationExecutor: scrolled surface using keys {string.Join(", ", action.Keys)}.");
+                return Success("scrolled the current page.");
+            }
+
+            bool scrollUp = direction.Contains("up", StringComparison.Ordinal);
+            string scrollKey = scrollUp ? "{PGUP}" : "{PGDN}";
+            SendKeys.SendWait(scrollKey);
+            ClickyWindowsLogger.Log($"BrowserNavigationExecutor: scrolled surface {(scrollUp ? "up" : "down")}.");
+            return Success($"scrolled {(scrollUp ? "up" : "down")}.");
         }
         catch (Exception exception)
         {
@@ -542,6 +567,33 @@ public sealed class BrowserNavigationExecutor
 
     private static DesktopExecutionResult Success(string message) =>
         new() { WasSuccessful = true, SpokenOutcome = message };
+
+    private static async Task<string?> TryResolveFirstYouTubeVideoUrlAsync(string query, CancellationToken cancellationToken)
+    {
+        try
+        {
+            string searchUrl = $"https://www.youtube.com/results?search_query={Uri.EscapeDataString(query)}";
+            string html = await HttpClient.GetStringAsync(searchUrl, cancellationToken);
+
+            Match match = Regex.Match(
+                html,
+                "\"videoId\":\"(?<videoId>[^\"]{11})\"",
+                RegexOptions.IgnoreCase);
+
+            if (!match.Success)
+            {
+                return null;
+            }
+
+            string videoId = match.Groups["videoId"].Value;
+            return $"https://www.youtube.com/watch?v={videoId}&autoplay=1";
+        }
+        catch (Exception exception)
+        {
+            ClickyWindowsLogger.LogException("BrowserNavigationExecutor.TryResolveFirstYouTubeVideoUrlAsync", exception);
+            return null;
+        }
+    }
 
     private static DesktopExecutionResult Fail(DesktopAction action, string message) =>
         new()

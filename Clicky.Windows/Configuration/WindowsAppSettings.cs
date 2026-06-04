@@ -9,7 +9,11 @@ public sealed class WindowsAppSettings
     public string WhisperExecutablePath { get; init; } = "";
     public string WhisperModelPath { get; init; } = "";
     public string WhisperLanguage { get; init; } = "en";
+    public string TtsProvider { get; init; } = "";
     public string LocalTtsVoiceName { get; init; } = "";
+    public string PiperExecutablePath { get; init; } = "";
+    public string PiperModelPath { get; init; } = "";
+    public int? PiperSpeakerId { get; init; }
 
     // Hybrid interaction (plan §5). Push-to-talk always remains; these are opt-in.
     public bool WakeWordEnabled { get; init; } = false;

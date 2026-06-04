@@ -1,0 +1,6 @@
+name = "clicky-proxy"
+main = "worker/src/index.ts"
+compatibility_date = "2024-01-01"
+
+[vars]
+ELEVENLABS_VOICE_ID = "hpp4J3VqNfWAUOO0d1Us"

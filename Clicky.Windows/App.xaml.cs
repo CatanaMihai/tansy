@@ -41,8 +41,11 @@ public partial class App : System.Windows.Application
         RuntimeCapabilityProfileService runtimeCapabilityProfileService = new(runtimeConfiguration.RuntimeMode);
         MemoryStore memoryStore = new(windowsAppSettingsStore.SettingsDirectoryPath);
         SpeechUnderstandingService speechUnderstandingService = new();
-        IntentGateService intentGateService = new();
         ContextWindowPolicyService contextWindowPolicyService = new();
+        WorkerCalendarReadService calendarReadService = new(workerProxyOptions);
+        WorkerEmailReadService emailReadService = new(workerProxyOptions);
+        WorkerMusicPlaybackSkill musicPlaybackSkill = new();
+        IntentGateService intentGateService = new(musicPlaybackSkill, calendarReadService, emailReadService);
 
         IScreenCaptureService screenCaptureService = new WindowsScreenCaptureService();
         IGlobalPushToTalkService globalPushToTalkService = new GlobalPushToTalkService();
@@ -63,13 +66,16 @@ public partial class App : System.Windows.Application
             systemControlService,
             uiAutomationService);
 
+        NoteOverlayService noteOverlayService = new();
+
         IDesktopActionExecutor desktopActionExecutor = new DesktopActionExecutor(
             mediaSessionService,
             systemControlService,
             installedAppCatalogService,
             windowInventoryService,
             uiAutomationService,
-            applicationWorkflowLibrary);
+            applicationWorkflowLibrary,
+            noteOverlayService);
 
         IChatClient chatClient;
         ISpeechPlaybackClient speechPlaybackClient;
@@ -79,14 +85,14 @@ public partial class App : System.Windows.Application
         if (runtimeConfiguration.RuntimeMode == "local")
         {
             chatClient = new LocalOllamaChatClient(localRuntimeOptions);
-            speechPlaybackClient = new WindowsSpeechPlaybackClient(localRuntimeOptions);
+            speechPlaybackClient = CreateSpeechPlaybackClient(runtimeConfiguration.RuntimeMode, localRuntimeOptions, workerProxyOptions);
             transcriptionProvider = new LocalWhisperCliTranscriptionProvider(localRuntimeOptions);
             desktopPlanningClient = new LocalOllamaDesktopPlanningClient(localRuntimeOptions);
         }
         else
         {
             chatClient = new ClaudeChatClient(workerProxyOptions);
-            speechPlaybackClient = new ElevenLabsSpeechPlaybackClient(workerProxyOptions);
+            speechPlaybackClient = CreateSpeechPlaybackClient(runtimeConfiguration.RuntimeMode, localRuntimeOptions, workerProxyOptions);
             transcriptionProvider = new AssemblyAIStreamingTranscriptionProvider(workerProxyOptions);
             desktopPlanningClient = new ClaudeDesktopPlanningClient(workerProxyOptions);
         }
@@ -106,6 +112,7 @@ public partial class App : System.Windows.Application
             permissionService,
             desktopStateService,
             desktopActionExecutor,
+            systemControlService,
             speechUnderstandingService,
             memoryStore,
             intentGateService,
@@ -116,12 +123,15 @@ public partial class App : System.Windows.Application
             runtimeConfiguration.RuntimeMode == "local" ? localRuntimeOptions.OllamaBaseUrl : workerProxyOptions.BaseUrl,
             runtimeConfiguration.RuntimeMode == "local"
                 ? $"Local mode via Ollama model {localRuntimeOptions.OllamaModel}"
-                : workerProxyOptions.SourceDescription);
+                : workerProxyOptions.SourceDescription,
+            noteOverlayService);
 
         MainWindowViewModel mainWindowViewModel = new(
             conversationOrchestrator,
             runtimeConfiguration,
             windowsAppSettingsStore);
+
+        noteOverlayService.SetNoteAddedCallback(mainWindowViewModel.AddNote);
 
         mainWindow = new MainWindow();
         mainWindow.Initialize(mainWindowViewModel, conversationOrchestrator);
@@ -156,5 +166,45 @@ public partial class App : System.Windows.Application
             ClickyWindowsLogger.LogException("TaskSchedulerUnobservedTaskException", eventArgs.Exception);
             eventArgs.SetObserved();
         };
+    }
+
+    private static ISpeechPlaybackClient CreateSpeechPlaybackClient(
+        string runtimeMode,
+        LocalRuntimeOptions localRuntimeOptions,
+        WorkerProxyOptions workerProxyOptions)
+    {
+        string configuredProvider = string.IsNullOrWhiteSpace(localRuntimeOptions.TtsProvider)
+            ? runtimeMode == "local" ? "windows" : "worker"
+            : localRuntimeOptions.TtsProvider.Trim().ToLowerInvariant();
+
+        return configuredProvider switch
+        {
+            "worker" => CreateWorkerSpeechPlaybackClient(localRuntimeOptions, workerProxyOptions),
+            "piper" => new PiperSpeechPlaybackClient(localRuntimeOptions),
+            "windows" => new WindowsSpeechPlaybackClient(localRuntimeOptions),
+            _ => runtimeMode == "local"
+                ? new WindowsSpeechPlaybackClient(localRuntimeOptions)
+                : CreateWorkerSpeechPlaybackClient(localRuntimeOptions, workerProxyOptions)
+        };
+    }
+
+    private static ISpeechPlaybackClient CreateWorkerSpeechPlaybackClient(
+        LocalRuntimeOptions localRuntimeOptions,
+        WorkerProxyOptions workerProxyOptions)
+    {
+        ElevenLabsSpeechPlaybackClient workerSpeechPlaybackClient = new(workerProxyOptions);
+
+        bool hasPiperConfigured =
+            !string.IsNullOrWhiteSpace(localRuntimeOptions.PiperExecutablePath)
+            && !string.IsNullOrWhiteSpace(localRuntimeOptions.PiperModelPath);
+
+        if (!hasPiperConfigured)
+        {
+            return workerSpeechPlaybackClient;
+        }
+
+        return new FallbackSpeechPlaybackClient(
+            workerSpeechPlaybackClient,
+            new PiperSpeechPlaybackClient(localRuntimeOptions));
     }
 }

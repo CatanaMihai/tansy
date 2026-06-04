@@ -57,6 +57,10 @@ public sealed class DesktopStateService : IDesktopStateService
             ? activeWindowUiSummary
             : uiAutomationService.CaptureWindowSummary(targetWindow);
 
+        BrowserPageSnapshot? browserPage = foregroundWindow is not null && IsBrowserProcess(foregroundWindow.ProcessName)
+            ? uiAutomationService.CaptureBrowserPageSnapshot(foregroundWindow)
+            : null;
+
         return new DesktopObservation
         {
             OpenWindows = openWindows,
@@ -73,7 +77,8 @@ public sealed class DesktopStateService : IDesktopStateService
             TargetWindowUiSummary = targetWindowUiSummary,
             KnownWorkflowStates = targetWindowUiSummary?.KnownWorkflowStates
                 ?? activeWindowUiSummary?.KnownWorkflowStates
-                ?? []
+                ?? [],
+            BrowserPage = browserPage
         };
     }
 
@@ -120,6 +125,14 @@ public sealed class DesktopStateService : IDesktopStateService
         }
 
         return foregroundWindow;
+    }
+
+    private static bool IsBrowserProcess(string processName)
+    {
+        string lower = processName.ToLowerInvariant();
+        return lower.Contains("chrome") || lower.Contains("msedge") || lower.Contains("edge")
+            || lower.Contains("brave") || lower.Contains("firefox") || lower.Contains("opera")
+            || lower.Contains("vivaldi");
     }
 
     private static IReadOnlyList<BrowserInfo> BuildBrowserCandidates()

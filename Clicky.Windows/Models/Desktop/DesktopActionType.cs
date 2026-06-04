@@ -27,5 +27,7 @@ public enum DesktopActionType
     click_ui_element,
     set_focused_text,
     select_app_command,
-    run_app_workflow
+    run_app_workflow,
+    show_note,
+    browser_read_page
 }

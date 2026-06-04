@@ -104,11 +104,34 @@ public sealed class MediaControlExecutor
                 Process.Start(new ProcessStartInfo { FileName = searchUri, UseShellExecute = true });
                 ClickyWindowsLogger.Log($"MediaControlExecutor: launched search URI '{searchUri}'.");
 
-                // Give the app a moment to load the search, then press play.
-                await Task.Delay(2500, cancellationToken);
-                await mediaSessionService.PlayPauseAsync(null, cancellationToken);
-
                 string appLabel = (mediaApp?.DisplayName ?? targetApp ?? "your music app").ToLowerInvariant();
+                await Task.Delay(2500, cancellationToken);
+
+                IReadOnlyList<MediaSessionInfo> refreshedSessions = await mediaSessionService.GetActiveSessionsAsync(cancellationToken);
+                MediaSessionInfo? targetedSession = string.IsNullOrWhiteSpace(targetApp)
+                    ? refreshedSessions.FirstOrDefault()
+                    : FindSessionForApp(targetApp, refreshedSessions);
+
+                if (targetedSession is null)
+                {
+                    return Fail(action, $"i opened {appLabel} search for '{query}', but couldn't find a playable session yet.");
+                }
+
+                bool playPauseSent = await mediaSessionService.PlayPauseAsync(targetedSession.SessionId, cancellationToken);
+                if (!playPauseSent)
+                {
+                    return Fail(action, $"i opened {appLabel} search for '{query}', but couldn't start playback.");
+                }
+
+                await Task.Delay(1200, cancellationToken);
+                IReadOnlyList<MediaSessionInfo> verifiedSessions = await mediaSessionService.GetActiveSessionsAsync(cancellationToken);
+                MediaSessionInfo? verifiedSession = FindSessionForApp(targetApp ?? appLabel, verifiedSessions);
+
+                if (verifiedSession is null || !verifiedSession.IsPlaying)
+                {
+                    return Fail(action, $"i opened {appLabel} search for '{query}', but nothing started playing yet.");
+                }
+
                 return Success($"playing '{query}' in {appLabel}.");
             }
             catch (Exception ex)

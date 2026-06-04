@@ -10,4 +10,6 @@ public sealed class IntentGateDecision
     public string GatingSummary { get; init; } = "";
     public string TokenSavingSummary { get; init; } = "";
     public string ContextWindowMode { get; init; } = "";
+    public string AppliedSkillName { get; init; } = "";
+    public bool? ConnectorConfigured { get; init; }
 }

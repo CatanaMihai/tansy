@@ -8,6 +8,7 @@ using WpfSolidColorBrush = System.Windows.Media.SolidColorBrush;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Core;
 using Clicky.Windows.Models;
+using Clicky.Windows.Models.Assistant;
 
 namespace Clicky.Windows.ViewModels;
 
@@ -23,7 +24,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private string editableWhisperExecutablePath;
     private string editableWhisperModelPath;
     private string editableWhisperLanguage;
+    private string editableTtsProvider;
     private string editableLocalTtsVoiceName;
+    private string editablePiperExecutablePath;
+    private string editablePiperModelPath;
+    private string editablePiperSpeakerId;
     private string workerSettingsStatusText;
     private bool wakeWordEnabled;
     private string wakeWord;
@@ -50,7 +55,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public string EditableWhisperExecutablePath { get => editableWhisperExecutablePath; set { editableWhisperExecutablePath = value; OnPropertyChanged(); } }
     public string EditableWhisperModelPath { get => editableWhisperModelPath; set { editableWhisperModelPath = value; OnPropertyChanged(); } }
     public string EditableWhisperLanguage { get => editableWhisperLanguage; set { editableWhisperLanguage = value; OnPropertyChanged(); } }
+    public string EditableTtsProvider { get => editableTtsProvider; set { editableTtsProvider = value; OnPropertyChanged(); } }
     public string EditableLocalTtsVoiceName { get => editableLocalTtsVoiceName; set { editableLocalTtsVoiceName = value; OnPropertyChanged(); } }
+    public string EditablePiperExecutablePath { get => editablePiperExecutablePath; set { editablePiperExecutablePath = value; OnPropertyChanged(); } }
+    public string EditablePiperModelPath { get => editablePiperModelPath; set { editablePiperModelPath = value; OnPropertyChanged(); } }
+    public string EditablePiperSpeakerId { get => editablePiperSpeakerId; set { editablePiperSpeakerId = value; OnPropertyChanged(); } }
     public string WorkerSettingsStatusText { get => workerSettingsStatusText; set { workerSettingsStatusText = value; OnPropertyChanged(); } }
     public bool WakeWordEnabled { get => wakeWordEnabled; set { wakeWordEnabled = value; OnPropertyChanged(); } }
     public string WakeWord { get => wakeWord; set { wakeWord = value; OnPropertyChanged(); } }
@@ -135,6 +144,89 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public string ConfirmationReason =>
         conversationOrchestrator.PendingConfirmation?.Reason ?? "";
 
+    // ── Tab navigation ────────────────────────────────────────────────
+    private string activeTab = "Home";
+
+    public string ActiveTab
+    {
+        get => activeTab;
+        set { activeTab = value; OnPropertyChanged(); OnPropertyChanged(nameof(HomeTabVisibility)); OnPropertyChanged(nameof(NotesTabVisibility)); OnPropertyChanged(nameof(SettingsTabVisibility)); }
+    }
+
+    public Visibility HomeTabVisibility => activeTab == "Home" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility NotesTabVisibility => activeTab == "Notes" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SettingsTabVisibility => activeTab == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+
+    // ── Saved notes ───────────────────────────────────────────────────
+    public ObservableCollection<SavedNote> SavedNotes { get; } = [];
+
+    public Visibility EmptyNotesVisibility => SavedNotes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public void AddNote(string title, string content)
+    {
+        System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        {
+            SavedNotes.Insert(0, new SavedNote { Title = title, Content = content });
+            OnPropertyChanged(nameof(EmptyNotesVisibility));
+        });
+    }
+
+    public void DeleteNote(string id)
+    {
+        SavedNote? note = SavedNotes.FirstOrDefault(n => n.Id == id);
+        if (note is not null)
+        {
+            SavedNotes.Remove(note);
+            OnPropertyChanged(nameof(EmptyNotesVisibility));
+        }
+    }
+
+    // ── Task queue ────────────────────────────────────────────────────
+    public ObservableCollection<string> QueuedTaskSummaries { get; } = [];
+
+    public Visibility QueueVisibility => QueuedTaskSummaries.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private void SyncQueuedTasks()
+    {
+        System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        {
+            QueuedTaskSummaries.Clear();
+            foreach (string label in conversationOrchestrator.QueuedInputLabels)
+            {
+                QueuedTaskSummaries.Add(label);
+            }
+            OnPropertyChanged(nameof(QueueVisibility));
+        });
+    }
+
+    // ── Typed input ───────────────────────────────────────────────────
+    private string typedInput = "";
+    private bool isTypedInputVisible;
+
+    public string TypedInput
+    {
+        get => typedInput;
+        set { typedInput = value; OnPropertyChanged(); }
+    }
+
+    public bool IsTypedInputVisible
+    {
+        get => isTypedInputVisible;
+        set { isTypedInputVisible = value; OnPropertyChanged(); OnPropertyChanged(nameof(TypedInputVisibility)); }
+    }
+
+    public Visibility TypedInputVisibility => isTypedInputVisible ? Visibility.Visible : Visibility.Collapsed;
+
+    public async Task SubmitTypedInputAsync()
+    {
+        string text = TypedInput.Trim();
+        TypedInput = "";
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            await conversationOrchestrator.SubmitTypedInputAsync(text);
+        }
+    }
+
     // ── Activity log ──────────────────────────────────────────────────
     public ObservableCollection<ActivityLogEntry> ActivityLog { get; } = [];
     public ObservableCollection<string> ExecutionTraceEntries { get; } = [];
@@ -161,7 +253,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         editableWhisperExecutablePath = initializedRuntimeConfiguration.LocalRuntimeOptions.WhisperExecutablePath;
         editableWhisperModelPath = initializedRuntimeConfiguration.LocalRuntimeOptions.WhisperModelPath;
         editableWhisperLanguage = initializedRuntimeConfiguration.LocalRuntimeOptions.WhisperLanguage;
+        editableTtsProvider = initializedRuntimeConfiguration.LocalRuntimeOptions.TtsProvider;
         editableLocalTtsVoiceName = initializedRuntimeConfiguration.LocalRuntimeOptions.LocalTtsVoiceName;
+        editablePiperExecutablePath = initializedRuntimeConfiguration.LocalRuntimeOptions.PiperExecutablePath;
+        editablePiperModelPath = initializedRuntimeConfiguration.LocalRuntimeOptions.PiperModelPath;
+        editablePiperSpeakerId = initializedRuntimeConfiguration.LocalRuntimeOptions.PiperSpeakerId?.ToString() ?? "";
         wakeWordEnabled = initializedRuntimeConfiguration.InteractionOptions.WakeWordEnabled;
         wakeWord = initializedRuntimeConfiguration.InteractionOptions.WakeWord;
         continuousConversationEnabled = initializedRuntimeConfiguration.InteractionOptions.ContinuousConversationEnabled;
@@ -172,6 +268,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             SyncExecutionTrace();
             NotifyAllOrchestratorProperties();
         };
+
+        conversationOrchestrator.QueueChanged += (_, _) => SyncQueuedTasks();
 
         conversationOrchestrator.ActivityLogged += (_, entry) =>
         {
@@ -211,6 +309,26 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             return false;
         }
 
+        string trimmedTtsProvider = EditableTtsProvider.Trim().ToLowerInvariant();
+        if (trimmedTtsProvider.Length > 0 && trimmedTtsProvider is not ("worker" or "windows" or "piper"))
+        {
+            WorkerSettingsStatusText = "TTS provider must be blank, 'worker', 'windows', or 'piper'.";
+            return false;
+        }
+
+        int? parsedPiperSpeakerId = null;
+        string trimmedPiperSpeakerId = EditablePiperSpeakerId.Trim();
+        if (!string.IsNullOrWhiteSpace(trimmedPiperSpeakerId))
+        {
+            if (!int.TryParse(trimmedPiperSpeakerId, out int speakerId))
+            {
+                WorkerSettingsStatusText = "Piper speaker id must be a whole number.";
+                return false;
+            }
+
+            parsedPiperSpeakerId = speakerId;
+        }
+
         windowsAppSettingsStore.Save(new WindowsAppSettings
         {
             RuntimeMode = trimmedRuntimeMode,
@@ -220,7 +338,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             WhisperExecutablePath = EditableWhisperExecutablePath.Trim(),
             WhisperModelPath = EditableWhisperModelPath.Trim(),
             WhisperLanguage = string.IsNullOrWhiteSpace(EditableWhisperLanguage) ? "en" : EditableWhisperLanguage.Trim(),
+            TtsProvider = trimmedTtsProvider,
             LocalTtsVoiceName = EditableLocalTtsVoiceName.Trim(),
+            PiperExecutablePath = EditablePiperExecutablePath.Trim(),
+            PiperModelPath = EditablePiperModelPath.Trim(),
+            PiperSpeakerId = parsedPiperSpeakerId,
             WakeWordEnabled = WakeWordEnabled,
             WakeWord = string.IsNullOrWhiteSpace(WakeWord) ? "clicky" : WakeWord.Trim().ToLowerInvariant(),
             ContinuousConversationEnabled = ContinuousConversationEnabled

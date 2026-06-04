@@ -18,4 +18,5 @@ public sealed class DesktopObservation
     public WindowUiSummary? ActiveWindowUiSummary { get; init; }
     public WindowUiSummary? TargetWindowUiSummary { get; init; }
     public IReadOnlyList<string> KnownWorkflowStates { get; init; } = [];
+    public BrowserPageSnapshot? BrowserPage { get; init; }
 }

@@ -119,6 +119,82 @@ public sealed class WindowsUiAutomationService : IUiAutomationService
         }
     }
 
+    public BrowserPageSnapshot? CaptureBrowserPageSnapshot(WindowInfo windowInfo)
+    {
+        try
+        {
+            AutomationElement rootElement = AutomationElement.FromHandle(windowInfo.Handle);
+            string pageTitle = "";
+            string pageUrl = "";
+            List<string> headings = [];
+            StringBuilder textContent = new();
+            const int MaxTextChars = 3000;
+
+            AutomationElementCollection descendants = rootElement.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            foreach (AutomationElement element in descendants.Cast<AutomationElement>())
+            {
+                string controlType = SafeGetControlTypeName(element);
+                string name = SafeGetName(element);
+                string automationId = SafeGetAutomationId(element);
+
+                if (string.IsNullOrWhiteSpace(pageUrl)
+                    && (automationId.Contains("address", StringComparison.OrdinalIgnoreCase)
+                        || name.Contains("search or enter web address", StringComparison.OrdinalIgnoreCase)))
+                {
+                    try
+                    {
+                        if (element.TryGetCurrentPattern(ValuePattern.Pattern, out object? vp) && vp is ValuePattern valuePattern)
+                        {
+                            pageUrl = valuePattern.Current.Value ?? "";
+                        }
+                    }
+                    catch { }
+                }
+
+                if (string.Equals(controlType, "Document", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        if (element.TryGetCurrentPattern(ValuePattern.Pattern, out object? vp) && vp is ValuePattern valuePattern)
+                        {
+                            string docText = valuePattern.Current.Value ?? "";
+                            if (!string.IsNullOrWhiteSpace(docText) && textContent.Length < MaxTextChars)
+                            {
+                                textContent.Append(docText.AsSpan(0, Math.Min(docText.Length, MaxTextChars - textContent.Length)));
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                if (!string.IsNullOrWhiteSpace(name) && name.Length is > 2 and < 120
+                    && (string.Equals(controlType, "Heading", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(controlType, "Header", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (headings.Count < 12 && !headings.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        headings.Add(name);
+                    }
+                }
+            }
+
+            pageTitle = windowInfo.Title;
+
+            return new BrowserPageSnapshot
+            {
+                PageTitle = pageTitle,
+                PageUrl = pageUrl,
+                VisibleTextContent = textContent.ToString(),
+                HeadingHierarchy = headings
+            };
+        }
+        catch (Exception exception)
+        {
+            ClickyWindowsLogger.LogException("WindowsUiAutomationService.CaptureBrowserPageSnapshot", exception);
+            return null;
+        }
+    }
+
     public UiElementInfo? ResolveElement(WindowInfo windowInfo, UiElementLocator locator)
     {
         try
@@ -394,5 +470,99 @@ public sealed class WindowsUiAutomationService : IUiAutomationService
         }
 
         return stringBuilder.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    public bool TryFillSaveAsDialog(string fileName)
+    {
+        try
+        {
+            AutomationElement desktop = AutomationElement.RootElement;
+            AutomationElementCollection topWindows = desktop.FindAll(
+                TreeScope.Children,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window));
+
+            foreach (AutomationElement window in topWindows.Cast<AutomationElement>())
+            {
+                string windowName = SafeGetName(window);
+                if (!windowName.Contains("Save As", StringComparison.OrdinalIgnoreCase)
+                    && !windowName.Contains("Save File", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                // Find the filename edit field — AutomationId "1001" is the standard Win32 Save As edit
+                AutomationElement? fileNameEdit = null;
+                AutomationElementCollection editElements = window.FindAll(
+                    TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+
+                foreach (AutomationElement edit in editElements.Cast<AutomationElement>())
+                {
+                    string id = SafeGetAutomationId(edit);
+                    if (id == "1001" || id.Contains("fileName", StringComparison.OrdinalIgnoreCase))
+                    {
+                        fileNameEdit = edit;
+                        break;
+                    }
+                }
+
+                // Fallback: first Edit that supports ValuePattern
+                if (fileNameEdit is null)
+                {
+                    foreach (AutomationElement edit in editElements.Cast<AutomationElement>())
+                    {
+                        if (edit.TryGetCurrentPattern(ValuePattern.Pattern, out _))
+                        {
+                            fileNameEdit = edit;
+                            break;
+                        }
+                    }
+                }
+
+                if (fileNameEdit is null)
+                {
+                    continue;
+                }
+
+                if (fileNameEdit.TryGetCurrentPattern(ValuePattern.Pattern, out object? valuePatternObj)
+                    && valuePatternObj is ValuePattern valuePattern)
+                {
+                    fileNameEdit.SetFocus();
+                    valuePattern.SetValue(fileName);
+                }
+
+                // Press Enter or click Save button
+                AutomationElementCollection buttons = window.FindAll(
+                    TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+
+                foreach (AutomationElement button in buttons.Cast<AutomationElement>())
+                {
+                    string name = SafeGetName(button);
+                    if (name.Equals("Save", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("OK", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (button.TryGetCurrentPattern(InvokePattern.Pattern, out object? inv)
+                            && inv is InvokePattern invokePattern)
+                        {
+                            invokePattern.Invoke();
+                        }
+
+                        return true;
+                    }
+                }
+
+                // If no Save button found but we set the text, send Enter as fallback
+                System.Windows.Forms.SendKeys.SendWait("{ENTER}");
+                return true;
+            }
+
+            return false;
+        }
+        catch (Exception exception)
+        {
+            ClickyWindowsLogger.LogException("WindowsUiAutomationService.TryFillSaveAsDialog", exception);
+            return false;
+        }
     }
 }

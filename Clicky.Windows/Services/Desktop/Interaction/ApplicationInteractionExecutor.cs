@@ -77,6 +77,23 @@ public sealed class ApplicationInteractionExecutor : IApplicationInteractionExec
             }
 
             UiActionResult stepResult = await ExecuteUiActionAsync(targetWindow, workflowStep.UiAction, workflowStepText, cancellationToken);
+
+            // For press_keys steps that open palettes/dialogs, wait then verify editable surface is ready.
+            // If not yet available, retry once after an additional delay.
+            if (stepResult.WasSuccessful
+                && workflowStep.UiAction.ActionType == "press_keys"
+                && workflowStep.SuccessCheck == "editable_text_surface_present")
+            {
+                await Task.Delay(600, cancellationToken);
+                WindowUiSummary? paletteCheck = RefreshWindowSummary(targetWindow);
+                if (paletteCheck is not null && !paletteCheck.HasEditableDocumentSurface)
+                {
+                    // Retry the key press once — palette may not have opened yet.
+                    stepResult = await ExecuteUiActionAsync(targetWindow, workflowStep.UiAction, workflowStepText, cancellationToken);
+                    await Task.Delay(400, cancellationToken);
+                }
+            }
+
             if (!stepResult.WasSuccessful)
             {
                 return new DesktopExecutionResult
@@ -293,12 +310,42 @@ public sealed class ApplicationInteractionExecutor : IApplicationInteractionExec
             "focus_element" => uiAutomationService.FocusElement(targetWindow, uiAction.Locator ?? new UiElementLocator()),
             "set_text_value" => uiAutomationService.SetElementText(targetWindow, uiAction.Locator ?? new UiElementLocator(), actionText ?? uiAction.Text),
             "press_keys" => await ExecuteFallbackShortcutAsync(uiAction.FallbackKeys, cancellationToken),
+            "fill_save_dialog" => await ExecuteFillSaveDialogAsync(actionText ?? uiAction.Text, cancellationToken),
             _ => new UiActionResult
             {
                 WasSuccessful = false,
                 Message = $"unsupported ui action '{uiAction.ActionType}'.",
                 VerificationHint = uiAction.ActionType
             }
+        };
+    }
+
+    private async Task<UiActionResult> ExecuteFillSaveDialogAsync(string? fileName, CancellationToken cancellationToken)
+    {
+        // Give the Save As dialog time to open before probing the UIA tree.
+        await Task.Delay(500, cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            // No filename provided; just press Enter to confirm any already-populated name.
+            System.Windows.Forms.SendKeys.SendWait("{ENTER}");
+            return new UiActionResult { WasSuccessful = true, Message = "confirmed save dialog with Enter.", VerificationHint = "save_as_dialog_handled" };
+        }
+
+        bool handled = uiAutomationService.TryFillSaveAsDialog(fileName);
+        if (handled)
+        {
+            return new UiActionResult { WasSuccessful = true, Message = $"filled save dialog with '{fileName}'.", VerificationHint = "save_as_dialog_handled" };
+        }
+
+        // Dialog may not have opened yet — retry once after another short wait.
+        await Task.Delay(600, cancellationToken);
+        handled = uiAutomationService.TryFillSaveAsDialog(fileName);
+        return new UiActionResult
+        {
+            WasSuccessful = handled,
+            Message = handled ? $"filled save dialog with '{fileName}' on retry." : "save dialog was not found after waiting.",
+            VerificationHint = "save_as_dialog_handled"
         };
     }
 
@@ -362,7 +409,13 @@ public sealed class ApplicationInteractionExecutor : IApplicationInteractionExec
             "browser_new_tab" => "i opened a new browser tab.",
             "outlook_new_email_draft" => "i opened a new outlook email draft.",
             "outlook_new_calendar_event" => "i opened a new outlook calendar event draft.",
+            "outlook_fill_email_fields" => "i filled the outlook email fields.",
+            "outlook_fill_calendar_fields" => "i filled the outlook calendar fields.",
+            "whatsapp_open_chat" => "i opened the whatsapp chat.",
             "vscode_quick_open" => "i opened visual studio code quick open.",
+            "save_file" => "i saved the file.",
+            "save_file_as" => "i saved the file with the new name.",
+            "close_file" => "i closed the file.",
             _ => $"i completed the {workflowName.Replace('_', ' ')} workflow in {targetWindow.ProcessName.ToLowerInvariant()}."
         };
     }
@@ -383,7 +436,11 @@ public sealed class ApplicationInteractionExecutor : IApplicationInteractionExec
             "browser_new_tab" => windowUiSummary.HasAddressBar || windowUiSummary.HasNewTabControl,
             "outlook_new_email_draft" => windowUiSummary.HasEditableDocumentSurface,
             "outlook_new_calendar_event" => windowUiSummary.HasEditableDocumentSurface,
+            "outlook_fill_email_fields" => windowUiSummary.HasEditableDocumentSurface,
+            "outlook_fill_calendar_fields" => windowUiSummary.HasEditableDocumentSurface,
+            "whatsapp_open_chat" => windowUiSummary.TopLevelActionableElements.Count > 0,
             "vscode_quick_open" => windowUiSummary.HasEditableDocumentSurface,
+            "save_file" or "save_file_as" or "close_file" => true,
             _ => windowUiSummary.TopLevelActionableElements.Count > 0
         };
     }

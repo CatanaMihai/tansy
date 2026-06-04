@@ -2,628 +2,575 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Clicky for Windows"
-        Width="460"
+        Width="720"
         Height="740"
-        MinWidth="420"
-        MinHeight="560"
+        MinWidth="600"
+        MinHeight="500"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BgBase}">
 
     <Grid>
-        <Grid.RowDefinitions>
-            <!-- Header: title + status card -->
-            <RowDefinition Height="Auto"/>
-            <!-- Scrollable body -->
-            <RowDefinition Height="*"/>
-            <!-- Confirmation panel (collapses when not needed) -->
-            <RowDefinition Height="Auto"/>
-            <!-- Footer action bar -->
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="200"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
 
-        <!-- ══ HEADER ══════════════════════════════════════════════════ -->
-        <StackPanel Grid.Row="0" Margin="20,20,20,0">
+        <!-- ══ SIDEBAR ════════════════════════════════════════════════ -->
+        <Grid Grid.Column="0" Background="#0F172A">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
-            <!-- Title row -->
-            <DockPanel Margin="0,0,0,14">
-                <Ellipse Width="10" Height="10"
-                         Fill="{Binding StateIndicatorBrush}"
-                         VerticalAlignment="Center"
-                         Margin="0,0,8,0"
-                         DockPanel.Dock="Left"/>
-                <TextBlock Text="Clicky"
-                           Foreground="{StaticResource TextPrimary}"
-                           FontSize="22"
-                           FontWeight="Bold"
-                           VerticalAlignment="Center"
-                           DockPanel.Dock="Left"/>
+            <!-- App branding -->
+            <StackPanel Grid.Row="0" Margin="16,24,16,16">
+                <DockPanel Margin="0,0,0,6">
+                    <Ellipse Width="10" Height="10"
+                             Fill="{Binding StateIndicatorBrush}"
+                             VerticalAlignment="Center"
+                             Margin="0,0,8,0"
+                             DockPanel.Dock="Left"/>
+                    <TextBlock Text="Clicky"
+                               Foreground="#F9FAFB"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               FontFamily="Segoe UI"
+                               VerticalAlignment="Center"/>
+                </DockPanel>
                 <TextBlock Text="{Binding VoiceStateLabel}"
                            Foreground="{Binding StateIndicatorBrush}"
-                           FontSize="12"
+                           FontSize="11"
                            FontWeight="SemiBold"
-                           VerticalAlignment="Center"
-                           Margin="10,0,0,0"
-                           DockPanel.Dock="Left"/>
-            </DockPanel>
+                           FontFamily="Segoe UI"
+                           Margin="18,0,0,0"/>
+            </StackPanel>
 
-            <!-- Status card -->
-            <Border Background="{StaticResource BgCard}"
-                    BorderBrush="{Binding StateIndicatorBrush}"
-                    BorderThickness="1"
-                    CornerRadius="10"
-                    Padding="14,12"
-                    Margin="0,0,0,6">
-                <StackPanel>
-                    <TextBlock Text="{Binding StatusHeadline}"
-                               Foreground="{StaticResource TextPrimary}"
-                               FontSize="14"
-                               FontWeight="SemiBold"
-                               TextWrapping="Wrap"/>
-                    <TextBlock Text="{Binding StatusDetail}"
-                               Foreground="{StaticResource TextMuted}"
-                               FontSize="12"
-                               TextWrapping="Wrap"
-                               Margin="0,4,0,0"/>
-                </StackPanel>
-            </Border>
+            <!-- Nav items -->
+            <StackPanel Grid.Row="1" Margin="0,8,0,0">
 
-        </StackPanel>
+                <Button x:Name="NavHomeBtn" Click="NavHomeButton_Click" Style="{StaticResource NavButton}">
+                    <Border x:Name="HomeNavBorder"
+                            BorderThickness="3,0,0,0"
+                            BorderBrush="#3B82F6"
+                            Background="Transparent"
+                            Padding="13,10">
+                        <DockPanel>
+                            <Viewbox Width="16" Height="16" DockPanel.Dock="Left" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                    <Path x:Name="HomeNavIcon"
+                                          Data="M3 9.5L12 3L21 9.5V20C21 20.55 20.55 21 20 21H15V15H9V21H4C3.45 21 3 20.55 3 20V9.5Z"
+                                          Fill="#F9FAFB"/>
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock x:Name="HomeNavText" Text="Home"
+                                       Foreground="#F9FAFB"
+                                       FontSize="13"
+                                       FontFamily="Segoe UI"
+                                       VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+                </Button>
 
-        <!-- ══ SCROLLABLE BODY ════════════════════════════════════════ -->
-        <ScrollViewer Grid.Row="1"
-                      Margin="0,6,0,0"
-                      Padding="20,0,20,0"
-                      VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-            <StackPanel>
+                <Button x:Name="NavNotesBtn" Click="NavNotesButton_Click" Style="{StaticResource NavButton}">
+                    <Border x:Name="NotesNavBorder"
+                            BorderThickness="3,0,0,0"
+                            BorderBrush="Transparent"
+                            Background="Transparent"
+                            Padding="13,10">
+                        <DockPanel>
+                            <Viewbox Width="16" Height="16" DockPanel.Dock="Left" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                    <Path x:Name="NotesNavIcon"
+                                          Data="M19 3H5C3.9 3 3 3.9 3 5V19C3 20.1 3.9 21 5 21H19C20.1 21 21 20.1 21 19V5C21 3.9 20.1 3 19 3ZM7 7H17V9H7V7ZM7 11H17V13H7V11ZM7 15H13V17H7V15Z"
+                                          Fill="#9CA3AF"/>
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock x:Name="NotesNavText" Text="Notes"
+                                       Foreground="#9CA3AF"
+                                       FontSize="13"
+                                       FontFamily="Segoe UI"
+                                       VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+                </Button>
 
-                <!-- Last heard -->
-                <Border Background="{StaticResource BgCard}"
+                <Button x:Name="NavSettingsBtn" Click="NavSettingsButton_Click" Style="{StaticResource NavButton}">
+                    <Border x:Name="SettingsNavBorder"
+                            BorderThickness="3,0,0,0"
+                            BorderBrush="Transparent"
+                            Background="Transparent"
+                            Padding="13,10">
+                        <DockPanel>
+                            <Viewbox Width="16" Height="16" DockPanel.Dock="Left" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                    <Path x:Name="SettingsNavIcon"
+                                          Data="M12 15.5C10.07 15.5 8.5 13.93 8.5 12C8.5 10.07 10.07 8.5 12 8.5C13.93 8.5 15.5 10.07 15.5 12C15.5 13.93 13.93 15.5 12 15.5ZM19.43 12.97C19.47 12.65 19.5 12.33 19.5 12C19.5 11.67 19.47 11.34 19.43 11L21.54 9.37C21.73 9.22 21.78 8.95 21.66 8.73L19.66 5.27C19.54 5.05 19.27 4.96 19.05 5.05L16.56 6.05C16.04 5.66 15.5 5.32 14.87 5.07L14.5 2.42C14.46 2.18 14.25 2 14 2H10C9.75 2 9.54 2.18 9.5 2.42L9.13 5.07C8.5 5.32 7.96 5.66 7.44 6.05L4.95 5.05C4.73 4.96 4.46 5.05 4.34 5.27L2.34 8.73C2.21 8.95 2.27 9.22 2.46 9.37L4.57 11C4.53 11.34 4.5 11.67 4.5 12C4.5 12.33 4.53 12.65 4.57 12.97L2.46 14.63C2.27 14.78 2.21 15.05 2.34 15.27L4.34 18.73C4.46 18.95 4.73 19.03 4.95 18.95L7.44 17.95C7.96 18.34 8.5 18.68 9.13 18.93L9.5 21.58C9.54 21.82 9.75 22 10 22H14C14.25 22 14.46 21.82 14.5 21.58L14.87 18.93C15.5 18.68 16.04 18.34 16.56 17.95L19.05 18.95C19.27 19.03 19.54 18.95 19.66 18.73L21.66 15.27C21.78 15.05 21.73 14.78 21.54 14.63L19.43 12.97Z"
+                                          Fill="#9CA3AF"/>
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock x:Name="SettingsNavText" Text="Settings"
+                                       Foreground="#9CA3AF"
+                                       FontSize="13"
+                                       FontFamily="Segoe UI"
+                                       VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+                </Button>
+
+            </StackPanel>
+
+            <!-- Sidebar footer -->
+            <StackPanel Grid.Row="2" Margin="16,0,16,16">
+                <Button Content="Hide to Tray"
+                        Style="{StaticResource GhostButton}"
+                        Click="HideToTrayButton_Click"
+                        HorizontalAlignment="Stretch"
+                        Margin="0,0,0,6"/>
+                <TextBlock Text="Clicky v1.0"
+                           Foreground="#4B5563"
+                           FontSize="10"
+                           FontFamily="Segoe UI"
+                           HorizontalAlignment="Center"/>
+            </StackPanel>
+
+        </Grid>
+
+        <!-- ══ RIGHT CONTENT ═════════════════════════════════════════ -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- ─── HOME TAB ──────────────────────────────────────── -->
+            <Grid Grid.Row="0" x:Name="HomeTabPanel" Visibility="Visible">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0"
+                        Background="{StaticResource BgCard}"
                         BorderBrush="{StaticResource BorderSub}"
-                        BorderThickness="1"
-                        CornerRadius="10"
-                        Padding="14,12"
-                        Margin="0,0,0,8">
-                    <StackPanel>
-                        <TextBlock Text="LAST HEARD"
-                                   Foreground="{StaticResource TextMuted}"
-                                   FontSize="10"
-                                   FontWeight="SemiBold"
-                                   Margin="0,0,0,6"/>
-                        <TextBlock Text="{Binding LastTranscript}"
-                                   Foreground="{StaticResource TextPrimary}"
-                                   FontSize="13"
-                                   TextWrapping="Wrap"
-                                   FontStyle="Italic"/>
-                    </StackPanel>
-                </Border>
-
-                <!-- Response -->
-                <Border Background="{StaticResource BgCard}"
-                        BorderBrush="{StaticResource BorderSub}"
-                        BorderThickness="1"
-                        CornerRadius="10"
-                        Padding="14,12"
-                        Margin="0,0,0,8">
-                    <StackPanel>
-                        <TextBlock Text="RESPONSE"
-                                   Foreground="{StaticResource TextMuted}"
-                                   FontSize="10"
-                                   FontWeight="SemiBold"
-                                   Margin="0,0,0,6"/>
-                        <TextBlock Text="{Binding StreamingResponseText}"
-                                   Foreground="{StaticResource TextPrimary}"
-                                   FontSize="13"
-                                   TextWrapping="Wrap"/>
-                    </StackPanel>
-                </Border>
-
-                <!-- Assistant quality -->
-                <Border Background="{StaticResource BgCard}"
-                        BorderBrush="{StaticResource BorderSub}"
-                        BorderThickness="1"
-                        CornerRadius="10"
-                        Padding="14,12"
-                        Margin="0,0,0,8">
-                    <StackPanel>
-                        <TextBlock Text="ACTIVE TASK"
-                                   Foreground="{StaticResource TextMuted}"
-                                   FontSize="10"
-                                   FontWeight="SemiBold"
-                                   Margin="0,0,0,6"/>
-                        <TextBlock Text="{Binding CurrentGoalSummary}"
-                                   Foreground="{StaticResource TextPrimary}"
-                                   FontSize="13"
-                                   FontWeight="SemiBold"
-                                   TextWrapping="Wrap"/>
-                        <TextBlock Text="{Binding ActiveTaskContextSummary}"
-                                   Foreground="{StaticResource TextMuted}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Margin="0,4,0,0"/>
-                        <TextBlock Text="{Binding ContextReuseSummary}"
-                                   Foreground="{StaticResource AccentBlue}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Margin="0,4,0,0"/>
-                        <TextBlock Text="{Binding LongTermMemorySummary}"
-                                   Foreground="{StaticResource TextMuted}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                    Margin="0,4,0,0"/>
-                        <WrapPanel Margin="0,10,0,0">
-                            <Button Content="Forget Task"
-                                    Style="{StaticResource GhostButton}"
-                                    Click="ClearTaskButton_Click"
+                        BorderThickness="0,0,0,1"
+                        Padding="20,14">
+                    <DockPanel>
+                        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                            <Button Content="{Binding StartButtonLabel}"
+                                    Style="{StaticResource PrimaryButton}"
+                                    Click="StartListeningButton_Click"
                                     Margin="0,0,8,0"/>
-                            <Button Content="Clear Session"
-                                    Style="{StaticResource GhostButton}"
-                                    Click="ClearSessionButton_Click"
-                                    Margin="0,0,8,0"/>
-                            <Button Content="Clear Long-Term"
-                                    Style="{StaticResource GhostButton}"
-                                    Click="ClearLongTermButton_Click"/>
+                            <Button Content="Stop"
+                                    Style="{StaticResource DangerButton}"
+                                    Click="StopButton_Click"/>
                         </WrapPanel>
-                    </StackPanel>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding StatusHeadline}"
+                                       Foreground="#F9FAFB"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       FontFamily="Segoe UI"/>
+                            <TextBlock Text="{Binding StatusDetail}"
+                                       Foreground="#9CA3AF"
+                                       FontSize="11"
+                                       FontFamily="Segoe UI"
+                                       Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
                 </Border>
 
-                <!-- Assistant mode -->
-                <Border Background="{StaticResource BgCard}"
-                        BorderBrush="{StaticResource BorderSub}"
-                        BorderThickness="1"
-                        CornerRadius="10"
-                        Padding="14,12"
-                        Margin="0,0,0,8">
+                <ScrollViewer Grid.Row="1"
+                              Padding="20,12,20,0"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
-                        <TextBlock Text="ASSISTANT MODE"
-                                   Foreground="{StaticResource TextMuted}"
-                                   FontSize="10"
-                                   FontWeight="SemiBold"
-                                   Margin="0,0,0,6"/>
-                        <TextBlock Text="{Binding RuntimeCapabilitySummary}"
-                                   Foreground="{StaticResource TextPrimary}"
-                                   FontSize="13"
-                                   FontWeight="SemiBold"
-                                   TextWrapping="Wrap"/>
-                        <TextBlock Text="{Binding AssistantConfidenceSummary}"
-                                   Foreground="{StaticResource TextMuted}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Margin="0,4,0,0"/>
-                        <TextBlock Text="{Binding TokenSavingModeSummary}"
-                                   Foreground="{StaticResource TextMuted}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Margin="0,4,0,0"/>
-                        <TextBlock Text="{Binding ContextWindowModeSummary}"
-                                   Foreground="{StaticResource TextMuted}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Margin="0,4,0,0"/>
-                        <TextBlock Text="{Binding LatencyStatusSummary}"
-                                   Foreground="{StaticResource AccentBlue}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Margin="0,4,0,0"/>
-                    </StackPanel>
-                </Border>
 
-                <Expander Header="Assistant Details"
-                          Foreground="{StaticResource TextMuted}"
-                          Margin="0,0,0,8">
-                    <StackPanel>
-                        <!-- Current interaction -->
+                        <!-- Typed input -->
                         <Border Background="{StaticResource BgCard}"
-                                BorderBrush="{StaticResource BorderSub}"
+                                BorderBrush="{StaticResource AccentBlue}"
                                 BorderThickness="1"
-                                CornerRadius="0,0,10,10"
-                                Padding="14,12"
+                                CornerRadius="8"
+                                Padding="12,10"
+                                Margin="0,0,0,8">
+                            <DockPanel>
+                                <Button Content="Send"
+                                        Style="{StaticResource PrimaryButton}"
+                                        Click="SendTypedInputButton_Click"
+                                        DockPanel.Dock="Right"
+                                        Margin="8,0,0,0"
+                                        Height="32"/>
+                                <TextBox x:Name="TypedInputBox"
+                                         Text="{Binding TypedInput, UpdateSourceTrigger=PropertyChanged}"
+                                         Foreground="#F9FAFB"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Padding="0,4"
+                                         FontSize="13"
+                                         FontFamily="Segoe UI"
+                                         VerticalContentAlignment="Center"
+                                         KeyDown="TypedInputBox_KeyDown"/>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Queue -->
+                        <Border Visibility="{Binding QueueVisibility}"
+                                Background="#1E293B"
+                                BorderBrush="#334155"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12,10"
                                 Margin="0,0,0,8">
                             <StackPanel>
-                                <TextBlock Text="CURRENT INTERACTION"
-                                           Foreground="{StaticResource TextMuted}"
+                                <TextBlock Text="QUEUED"
+                                           Foreground="#9CA3AF"
                                            FontSize="10"
                                            FontWeight="SemiBold"
+                                           FontFamily="Segoe UI"
                                            Margin="0,0,0,6"/>
-                                <TextBlock Text="{Binding CurrentTargetAppDetail, StringFormat=Target app: {0}}"
-                                           Foreground="{StaticResource TextPrimary}"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"/>
-                                <TextBlock Text="{Binding CurrentAppWorkflowDetail, StringFormat=Workflow: {0}}"
-                                           Foreground="{StaticResource TextPrimary}"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"
-                                           Margin="0,4,0,0"/>
-                                <TextBlock Text="{Binding CurrentUiTargetDetail, StringFormat=UI target: {0}}"
-                                           Foreground="{StaticResource TextPrimary}"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"
-                                           Margin="0,4,0,0"/>
-                                <TextBlock Text="{Binding TargetResolutionSummary}"
-                                           Foreground="{StaticResource TextMuted}"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"
-                                           Margin="0,4,0,0"/>
-                                <TextBlock Text="{Binding CloudPlannerModeSummary}"
-                                           Foreground="{StaticResource TextMuted}"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"
-                                           Margin="0,4,0,0"/>
-                                <TextBlock Text="{Binding LastVerificationSummary, StringFormat=Verification: {0}}"
-                                           Foreground="{StaticResource TextMuted}"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"
-                                           Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Execution trace -->
-                        <Border Background="{StaticResource BgCard}"
-                                BorderBrush="{StaticResource BorderSub}"
-                                BorderThickness="1"
-                                CornerRadius="10"
-                                Padding="14,12"
-                                Margin="0,0,0,8">
-                            <StackPanel>
-                                <TextBlock Text="EXECUTION TRACE"
-                                           Foreground="{StaticResource TextMuted}"
-                                           FontSize="10"
-                                           FontWeight="SemiBold"
-                                           Margin="0,0,0,8"/>
-                                <ItemsControl ItemsSource="{Binding ExecutionTraceEntries}">
+                                <ItemsControl ItemsSource="{Binding QueuedTaskSummaries}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <TextBlock Text="{Binding}"
-                                                       Foreground="{StaticResource TextPrimary}"
-                                                       FontSize="12"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,0,0,5"/>
+                                            <DockPanel Margin="0,0,0,4">
+                                                <Ellipse Width="6" Height="6"
+                                                         Fill="#F59E0B"
+                                                         DockPanel.Dock="Left"
+                                                         VerticalAlignment="Center"
+                                                         Margin="0,0,8,0"/>
+                                                <TextBlock Text="{Binding}"
+                                                           Foreground="#D1D5DB"
+                                                           FontSize="12"
+                                                           FontFamily="Segoe UI"
+                                                           TextWrapping="Wrap"/>
+                                            </DockPanel>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <TextBlock Text="No workflow trace yet."
-                                           Foreground="{StaticResource TextMuted}"
-                                           FontSize="12"
-                                           FontStyle="Italic"
-                                           Visibility="{Binding EmptyExecutionTraceVisibility}"/>
                             </StackPanel>
                         </Border>
 
-                        <!-- Activity log -->
+                        <!-- Last heard -->
                         <Border Background="{StaticResource BgCard}"
                                 BorderBrush="{StaticResource BorderSub}"
                                 BorderThickness="1"
-                                CornerRadius="10"
+                                CornerRadius="8"
                                 Padding="14,12"
                                 Margin="0,0,0,8">
                             <StackPanel>
-                                <TextBlock Text="ACTIVITY LOG"
-                                           Foreground="{StaticResource TextMuted}"
-                                           FontSize="10"
-                                           FontWeight="SemiBold"
-                                           Margin="0,0,0,8"/>
-                                <ItemsControl ItemsSource="{Binding ActivityLog}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Margin="0,0,0,5">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="18"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
-                                                           Text="{Binding Icon}"
-                                                           Foreground="{Binding IconColor}"
-                                                           FontSize="12"
-                                                           FontWeight="Bold"
-                                                           VerticalAlignment="Center"/>
-                                                <TextBlock Grid.Column="1"
-                                                           Text="{Binding Description}"
-                                                           Foreground="{StaticResource TextPrimary}"
-                                                           FontSize="12"
-                                                           TextWrapping="Wrap"
-                                                           VerticalAlignment="Center"
-                                                           Margin="4,0,8,0"/>
-                                                <TextBlock Grid.Column="2"
-                                                           Text="{Binding Timestamp}"
-                                                           Foreground="{StaticResource TextMuted}"
-                                                           FontSize="11"
-                                                           VerticalAlignment="Center"
-                                                           FontFamily="Consolas"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <TextBlock Text="No actions yet."
-                                           Foreground="{StaticResource TextMuted}"
-                                           FontSize="12"
-                                           FontStyle="Italic"
-                                           Visibility="{Binding EmptyLogVisibility}"/>
+                                <TextBlock Text="LAST HEARD"
+                                           Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" FontFamily="Segoe UI" Margin="0,0,0,6"/>
+                                <TextBlock Text="{Binding LastTranscript}"
+                                           Foreground="#F9FAFB" FontSize="13" FontFamily="Segoe UI" TextWrapping="Wrap" FontStyle="Italic"/>
                             </StackPanel>
                         </Border>
-                    </StackPanel>
-                </Expander>
 
-                <!-- Advanced -->
-                <Expander Header="Advanced"
-                          Foreground="{StaticResource TextMuted}"
-                          Margin="0,0,0,8">
-                    <StackPanel>
-                        <!-- Readiness checks -->
-                        <Expander Header="System Readiness"
-                                  Foreground="{StaticResource TextMuted}"
-                                  Margin="0,0,0,8"
-                                  IsExpanded="{Binding NeedsSetup, Mode=OneWay}">
-                            <Border Background="{StaticResource BgCard}"
-                                    BorderBrush="{StaticResource BorderSub}"
-                                    BorderThickness="1"
-                                    CornerRadius="0,0,10,10"
-                                    Padding="14,12">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <Ellipse Width="8" Height="8"
-                                                 Fill="{Binding MicStatusColor}"
-                                                 DockPanel.Dock="Left"
-                                                 VerticalAlignment="Center"
-                                                 Margin="0,0,8,0"/>
-                                        <TextBlock Text="{Binding MicrophoneStatusText}"
-                                                   Foreground="{StaticResource TextPrimary}"
-                                                   FontSize="12"
-                                                   TextWrapping="Wrap"/>
-                                    </DockPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <Ellipse Width="8" Height="8"
-                                                 Fill="{Binding ScreenStatusColor}"
-                                                 DockPanel.Dock="Left"
-                                                 VerticalAlignment="Center"
-                                                 Margin="0,0,8,0"/>
-                                        <TextBlock Text="{Binding ScreenCaptureStatusText}"
-                                                   Foreground="{StaticResource TextPrimary}"
-                                                   FontSize="12"
-                                                   TextWrapping="Wrap"/>
-                                    </DockPanel>
-                                    <DockPanel Margin="0,0,0,10">
-                                        <Ellipse Width="8" Height="8"
-                                                 Fill="{Binding ShortcutStatusColor}"
-                                                 DockPanel.Dock="Left"
-                                                 VerticalAlignment="Center"
-                                                 Margin="0,0,8,0"/>
-                                        <TextBlock Text="{Binding GlobalShortcutStatusText}"
-                                                   Foreground="{StaticResource TextPrimary}"
-                                                   FontSize="12"
-                                                   TextWrapping="Wrap"/>
-                                    </DockPanel>
+                        <!-- Response -->
+                        <Border Background="{StaticResource BgCard}"
+                                BorderBrush="{StaticResource BorderSub}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="14,12"
+                                Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="RESPONSE"
+                                           Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" FontFamily="Segoe UI" Margin="0,0,0,6"/>
+                                <TextBlock Text="{Binding StreamingResponseText}"
+                                           Foreground="#F9FAFB" FontSize="13" FontFamily="Segoe UI" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
 
-                                    <WrapPanel>
-                                        <Button Content="Refresh"
-                                                Style="{StaticResource GhostButton}"
-                                                Click="RefreshChecksButton_Click"
-                                                Margin="0,0,8,0"/>
-                                        <Button Content="Mic Settings"
-                                                Style="{StaticResource GhostButton}"
-                                                Click="OpenMicrophoneSettingsButton_Click"
-                                                Margin="0,0,8,0"/>
-                                        <Button Content="Display"
-                                                Style="{StaticResource GhostButton}"
-                                                Click="OpenDisplaySettingsButton_Click"/>
-                                    </WrapPanel>
-                                </StackPanel>
-                            </Border>
+                        <!-- Active task -->
+                        <Border Background="{StaticResource BgCard}"
+                                BorderBrush="{StaticResource BorderSub}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="14,12"
+                                Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="ACTIVE TASK"
+                                           Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" FontFamily="Segoe UI" Margin="0,0,0,6"/>
+                                <TextBlock Text="{Binding CurrentGoalSummary}"
+                                           Foreground="#F9FAFB" FontSize="13" FontWeight="SemiBold" FontFamily="Segoe UI" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding ActiveTaskContextSummary}"
+                                           Foreground="#9CA3AF" FontSize="12" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                <TextBlock Text="{Binding ContextReuseSummary}"
+                                           Foreground="{StaticResource AccentBlue}" FontSize="12" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                <TextBlock Text="{Binding LongTermMemorySummary}"
+                                           Foreground="#9CA3AF" FontSize="12" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                <WrapPanel Margin="0,10,0,0">
+                                    <Button Content="Forget Task" Style="{StaticResource GhostButton}" Click="ClearTaskButton_Click" Margin="0,0,8,0"/>
+                                    <Button Content="Clear Session" Style="{StaticResource GhostButton}" Click="ClearSessionButton_Click" Margin="0,0,8,0"/>
+                                    <Button Content="Clear Long-Term" Style="{StaticResource GhostButton}" Click="ClearLongTermButton_Click"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Details expander -->
+                        <Expander Header="Assistant Details" Foreground="#9CA3AF" Margin="0,0,0,8">
+                            <StackPanel>
+                                <Border Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderSub}"
+                                        BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,4,0,8">
+                                    <StackPanel>
+                                        <TextBlock Text="CURRENT INTERACTION" Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <TextBlock Text="{Binding CurrentTargetAppDetail, StringFormat=Target app: {0}}" Foreground="#F9FAFB" FontSize="12" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding CurrentAppWorkflowDetail, StringFormat=Workflow: {0}}" Foreground="#F9FAFB" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                        <TextBlock Text="{Binding CurrentUiTargetDetail, StringFormat=UI target: {0}}" Foreground="#F9FAFB" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                        <TextBlock Text="{Binding TargetResolutionSummary}" Foreground="#9CA3AF" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                        <TextBlock Text="{Binding LastVerificationSummary, StringFormat=Verification: {0}}" Foreground="#9CA3AF" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderSub}"
+                                        BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <TextBlock Text="EXECUTION TRACE" Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <ItemsControl ItemsSource="{Binding ExecutionTraceEntries}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding}" Foreground="#F9FAFB" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock Text="No trace yet." Foreground="#9CA3AF" FontSize="12" FontStyle="Italic"
+                                                   Visibility="{Binding EmptyExecutionTraceVisibility}"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderSub}"
+                                        BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <TextBlock Text="ACTIVITY LOG" Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <ItemsControl ItemsSource="{Binding ActivityLog}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,0,0,5">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="18"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding Icon}" Foreground="{Binding IconColor}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Description}" Foreground="#F9FAFB" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="4,0,8,0"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding Timestamp}" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" FontFamily="Consolas"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock Text="No actions yet." Foreground="#9CA3AF" FontSize="12" FontStyle="Italic" Visibility="{Binding EmptyLogVisibility}"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </Expander>
 
-                        <!-- Settings -->
-                        <Expander Header="Runtime Settings"
-                                  Foreground="{StaticResource TextMuted}">
-                            <Border Background="{StaticResource BgCard}"
-                                    BorderBrush="{StaticResource BorderSub}"
-                                    BorderThickness="1"
-                                    CornerRadius="0,0,10,10"
-                                    Padding="14,12">
-                                <StackPanel>
-                                    <TextBlock Text="Mode (worker / local)"
-                                               Foreground="{StaticResource TextMuted}"
-                                               FontSize="11"
-                                               Margin="0,0,0,4"/>
-                                    <TextBox Text="{Binding RuntimeMode, UpdateSourceTrigger=PropertyChanged}"
-                                             Margin="0,0,0,10"/>
+                        <Border Height="12"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
 
-                                    <TextBlock Text="Worker URL"
-                                               Foreground="{StaticResource TextMuted}"
-                                               FontSize="11"
-                                               Margin="0,0,0,4"/>
-                                    <TextBlock Text="{Binding WorkerBaseUrl}"
-                                               Foreground="{StaticResource TextCaption}"
-                                               FontSize="11"
-                                               TextWrapping="Wrap"
-                                               Margin="0,0,0,4"/>
-                                    <TextBox Text="{Binding EditableWorkerBaseUrl, UpdateSourceTrigger=PropertyChanged}"
-                                             Margin="0,0,0,10"/>
+            <!-- ─── NOTES TAB ──────────────────────────────────────── -->
+            <Grid Grid.Row="0" x:Name="NotesTabPanel" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
 
-                                    <TextBlock Text="Ollama URL"
-                                               Foreground="{StaticResource TextMuted}"
-                                               FontSize="11"
-                                               Margin="0,0,0,4"/>
-                                    <TextBox Text="{Binding EditableOllamaBaseUrl, UpdateSourceTrigger=PropertyChanged}"
-                                             Margin="0,0,0,10"/>
+                <Border Grid.Row="0" Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderSub}"
+                        BorderThickness="0,0,0,1" Padding="20,16">
+                    <StackPanel>
+                        <TextBlock Text="Notes" Foreground="#F9FAFB" FontSize="20" FontWeight="Bold" FontFamily="Segoe UI"/>
+                        <TextBlock Text="Notes saved from Clicky responses appear here."
+                                   Foreground="#9CA3AF" FontSize="12" FontFamily="Segoe UI" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </Border>
 
-                                    <TextBlock Text="Ollama model"
-                                               Foreground="{StaticResource TextMuted}"
-                                               FontSize="11"
-                                               Margin="0,0,0,4"/>
-                                    <TextBox Text="{Binding EditableOllamaModel, UpdateSourceTrigger=PropertyChanged}"
-                                             Margin="0,0,0,10"/>
+                <ScrollViewer Grid.Row="1" Padding="20,12,20,0"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <TextBlock Text="No notes yet. Ask Clicky to show a note or create a study plan."
+                                   Foreground="#9CA3AF" FontSize="13" FontFamily="Segoe UI" TextWrapping="Wrap"
+                                   TextAlignment="Center" Margin="0,40,0,0"
+                                   Visibility="{Binding EmptyNotesVisibility}"/>
 
-                                    <TextBlock Text="Whisper executable"
-                                               Foreground="{StaticResource TextMuted}"
-                                               FontSize="11"
-                                               Margin="0,0,0,4"/>
-                                    <TextBox Text="{Binding EditableWhisperExecutablePath, UpdateSourceTrigger=PropertyChanged}"
-                                             Margin="0,0,0,10"/>
-
-                                    <TextBlock Text="Whisper model path"
-                                               Foreground="{StaticResource TextMuted}"
-                                               FontSize="11"
-                                               Margin="0,0,0,4"/>
-                                    <TextBox Text="{Binding EditableWhisperModelPath, UpdateSourceTrigger=PropertyChanged}"
-                                             Margin="0,0,0,10"/>
-
-                                    <TextBlock Text="Whisper language"
-                                               Foreground="{StaticResource TextMuted}"
-                                               FontSize="11"
-                                               Margin="0,0,0,4"/>
-                                    <TextBox Text="{Binding EditableWhisperLanguage, UpdateSourceTrigger=PropertyChanged}"
-                                             Margin="0,0,0,10"/>
-
-                                    <TextBlock Text="Windows TTS voice (optional)"
-                                               Foreground="{StaticResource TextMuted}"
-                                               FontSize="11"
-                                               Margin="0,0,0,4"/>
-                                    <TextBox Text="{Binding EditableLocalTtsVoiceName, UpdateSourceTrigger=PropertyChanged}"
-                                             Margin="0,0,0,10"/>
-
-                                    <Border Background="#0D1117"
+                        <ItemsControl ItemsSource="{Binding SavedNotes}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{StaticResource BgCard}"
                                             BorderBrush="{StaticResource BorderSub}"
                                             BorderThickness="1"
                                             CornerRadius="8"
-                                            Padding="12,10"
+                                            Padding="14,12"
                                             Margin="0,0,0,10">
                                         <StackPanel>
-                                            <TextBlock Text="HANDS-FREE"
-                                                       Foreground="{StaticResource TextMuted}"
-                                                       FontSize="10"
-                                                       FontWeight="SemiBold"
-                                                       Margin="0,0,0,8"/>
-                                            <CheckBox Content="Enable wake word"
-                                                      Foreground="{StaticResource TextPrimary}"
-                                                      IsChecked="{Binding WakeWordEnabled}"
-                                                      Margin="0,0,0,8"/>
-                                            <TextBlock Text="Wake word"
-                                                       Foreground="{StaticResource TextMuted}"
-                                                       FontSize="11"
-                                                       Margin="0,0,0,4"/>
-                                            <TextBox Text="{Binding WakeWord, UpdateSourceTrigger=PropertyChanged}"
-                                                     Margin="0,0,0,10"/>
-                                            <CheckBox Content="Stay open for follow-ups after wake (continuous)"
-                                                      Foreground="{StaticResource TextPrimary}"
-                                                      IsChecked="{Binding ContinuousConversationEnabled}"/>
-                                            <TextBlock Text="Say the wake word, then talk. Say &quot;Clicky stop&quot; or press Stop to end."
-                                                       Foreground="{StaticResource TextMuted}"
-                                                       FontSize="10"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,8,0,0"/>
+                                            <DockPanel Margin="0,0,0,6">
+                                                <Button Content="Delete"
+                                                        Tag="{Binding Id}"
+                                                        Style="{StaticResource GhostButton}"
+                                                        Click="DeleteNoteButton_Click"
+                                                        DockPanel.Dock="Right"
+                                                        FontSize="11"/>
+                                                <TextBlock Text="{Binding Title}"
+                                                           Foreground="#F9FAFB" FontSize="14" FontWeight="SemiBold"
+                                                           FontFamily="Segoe UI" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding SavedAt, StringFormat='{}{0:MMM d, yyyy h:mm tt}'}"
+                                                       Foreground="#6B7280" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,8"/>
+                                            <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                                <TextBlock Text="{Binding Content}"
+                                                           Foreground="#D1D5DB" FontSize="12" FontFamily="Segoe UI" TextWrapping="Wrap"/>
+                                            </ScrollViewer>
                                         </StackPanel>
                                     </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
 
-                                    <TextBlock Text="{Binding SettingsFilePath}"
-                                               Foreground="{StaticResource TextMuted}"
-                                               FontSize="10"
-                                               TextWrapping="Wrap"
-                                               Margin="0,0,0,8"/>
-
-                                    <TextBlock Text="{Binding WorkerSettingsStatusText}"
-                                               Foreground="{StaticResource AccentBlue}"
-                                               FontSize="12"
-                                               TextWrapping="Wrap"
-                                               Margin="0,0,0,10"/>
-
-                                    <Button Content="Save Settings"
-                                            Style="{StaticResource GhostButton}"
-                                            Click="SaveRuntimeSettingsButton_Click"
-                                            HorizontalAlignment="Left"/>
-                                </StackPanel>
-                            </Border>
-                        </Expander>
+                        <Border Height="12"/>
                     </StackPanel>
-                </Expander>
+                </ScrollViewer>
+            </Grid>
 
-                <!-- Bottom padding -->
-                <Border Height="12"/>
-            </StackPanel>
-        </ScrollViewer>
-
-        <!-- ══ CONFIRMATION PANEL ════════════════════════════════════ -->
-        <Border Grid.Row="2"
-                Visibility="{Binding ConfirmationPanelVisibility}"
-                Background="#1A2332"
-                BorderBrush="{StaticResource AccentAmber}"
-                BorderThickness="0,2,0,0"
-                Padding="20,14">
-            <Grid>
+            <!-- ─── SETTINGS TAB ──────────────────────────────────── -->
+            <Grid Grid.Row="0" x:Name="SettingsTabPanel" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <!-- Header row -->
-                <DockPanel Grid.Row="0" Margin="0,0,0,6">
-                    <TextBlock Text="⚠"
-                               Foreground="{StaticResource AccentAmber}"
-                               FontSize="14"
-                               VerticalAlignment="Center"
-                               DockPanel.Dock="Left"
-                               Margin="0,0,8,0"/>
-                    <TextBlock Text="Confirm action"
-                               Foreground="{StaticResource AccentAmber}"
-                               FontSize="13"
-                               FontWeight="SemiBold"
-                               VerticalAlignment="Center"/>
-                </DockPanel>
+                <Border Grid.Row="0" Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderSub}"
+                        BorderThickness="0,0,0,1" Padding="20,16">
+                    <StackPanel>
+                        <TextBlock Text="Settings" Foreground="#F9FAFB" FontSize="20" FontWeight="Bold" FontFamily="Segoe UI"/>
+                        <TextBlock Text="Configure Clicky's runtime, permissions, and voice settings."
+                                   Foreground="#9CA3AF" FontSize="12" FontFamily="Segoe UI" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </Border>
 
-                <!-- Action description -->
-                <TextBlock Grid.Row="1"
-                           Text="{Binding ConfirmationDescription}"
-                           Foreground="{StaticResource TextPrimary}"
-                           FontSize="13"
-                           TextWrapping="Wrap"
-                           Margin="0,0,0,4"/>
+                <ScrollViewer Grid.Row="1" Padding="20,12,20,0"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
 
-                <!-- Reason -->
-                <TextBlock Grid.Row="1"
-                           Text="{Binding ConfirmationReason}"
-                           Foreground="{StaticResource TextMuted}"
-                           FontSize="12"
-                           TextWrapping="Wrap"
-                           Margin="0,22,0,0"/>
+                        <Border Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderSub}"
+                                BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="SYSTEM READINESS" Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" FontFamily="Segoe UI" Margin="0,0,0,10"/>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Ellipse Width="8" Height="8" Fill="{Binding MicStatusColor}" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="{Binding MicrophoneStatusText}" Foreground="#F9FAFB" FontSize="12" FontFamily="Segoe UI" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Ellipse Width="8" Height="8" Fill="{Binding ScreenStatusColor}" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="{Binding ScreenCaptureStatusText}" Foreground="#F9FAFB" FontSize="12" FontFamily="Segoe UI" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <Ellipse Width="8" Height="8" Fill="{Binding ShortcutStatusColor}" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="{Binding GlobalShortcutStatusText}" Foreground="#F9FAFB" FontSize="12" FontFamily="Segoe UI" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <WrapPanel>
+                                    <Button Content="Refresh" Style="{StaticResource GhostButton}" Click="RefreshChecksButton_Click" Margin="0,0,8,0"/>
+                                    <Button Content="Mic Settings" Style="{StaticResource GhostButton}" Click="OpenMicrophoneSettingsButton_Click" Margin="0,0,8,0"/>
+                                    <Button Content="Display" Style="{StaticResource GhostButton}" Click="OpenDisplaySettingsButton_Click"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
 
-                <!-- Buttons -->
-                <WrapPanel Grid.Row="2" Margin="0,12,0,0">
-                    <Button Content="Confirm"
-                            Style="{StaticResource PrimaryButton}"
-                            Click="ConfirmActionButton_Click"
-                            Margin="0,0,10,0"/>
-                    <Button Content="Cancel"
-                            Style="{StaticResource DangerButton}"
-                            Click="DenyActionButton_Click"/>
-                </WrapPanel>
+                        <Border Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderSub}"
+                                BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="RUNTIME" Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" FontFamily="Segoe UI" Margin="0,0,0,10"/>
+                                <TextBlock Text="Mode (worker / local)" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding RuntimeMode, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Worker URL" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBlock Text="{Binding WorkerBaseUrl}" Foreground="#6B7280" FontSize="11" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditableWorkerBaseUrl, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Ollama URL" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditableOllamaBaseUrl, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Ollama model" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditableOllamaModel, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderSub}"
+                                BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="TRANSCRIPTION &amp; VOICE" Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" FontFamily="Segoe UI" Margin="0,0,0,10"/>
+                                <TextBlock Text="Whisper executable" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditableWhisperExecutablePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Whisper model path" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditableWhisperModelPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Whisper language" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditableWhisperLanguage, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="TTS provider (blank / worker / windows / piper)" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditableTtsProvider, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Windows TTS voice (optional)" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditableLocalTtsVoiceName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Piper executable path" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditablePiperExecutablePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Piper model path" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditablePiperModelPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Piper speaker id (optional)" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditablePiperSpeakerId, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"/>
+                                <TextBlock Text="If Piper is configured, Clicky can use it directly or fall back to it when ElevenLabs fails."
+                                           Foreground="#6B7280" FontSize="11" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderSub}"
+                                BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="HANDS-FREE" Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" FontFamily="Segoe UI" Margin="0,0,0,10"/>
+                                <CheckBox Content="Enable wake word" Foreground="#F9FAFB" IsChecked="{Binding WakeWordEnabled}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Wake word" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding WakeWord, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <CheckBox Content="Stay open for follow-ups (continuous mode)" Foreground="#F9FAFB"
+                                          IsChecked="{Binding ContinuousConversationEnabled}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Say the wake word, then talk. Say &quot;Clicky stop&quot; or press Stop to end."
+                                           Foreground="#6B7280" FontSize="11" FontFamily="Segoe UI" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{StaticResource BgCard}" BorderBrush="{StaticResource BorderSub}"
+                                BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="{Binding SettingsFilePath}" Foreground="#6B7280" FontSize="10" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <TextBlock Text="{Binding WorkerSettingsStatusText}" Foreground="{StaticResource AccentBlue}" FontSize="12" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <Button Content="Save Settings" Style="{StaticResource GhostButton}" Click="SaveRuntimeSettingsButton_Click" HorizontalAlignment="Left"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Height="12"/>
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
-        </Border>
 
-        <!-- ══ FOOTER ACTION BAR ═════════════════════════════════════ -->
-        <Border Grid.Row="3"
-                Background="{StaticResource BgCard}"
-                BorderBrush="{StaticResource BorderSub}"
-                BorderThickness="0,1,0,0"
-                Padding="20,12">
-            <DockPanel>
-                <!-- Right: Hide to tray -->
-                <Button Content="Hide"
-                        Style="{StaticResource GhostButton}"
-                        Click="HideToTrayButton_Click"
-                        DockPanel.Dock="Right"/>
+            <!-- ─── CONFIRMATION PANEL ────────────────────────────── -->
+            <Border Grid.Row="1"
+                    Visibility="{Binding ConfirmationPanelVisibility}"
+                    Background="#1A2332"
+                    BorderBrush="{StaticResource AccentAmber}"
+                    BorderThickness="0,2,0,0"
+                    Padding="20,14">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                        <TextBlock Text="!" Foreground="{StaticResource AccentAmber}" FontSize="14" FontWeight="Bold"
+                                   VerticalAlignment="Center" DockPanel.Dock="Left" Margin="0,0,8,0"/>
+                        <TextBlock Text="Confirm action" Foreground="{StaticResource AccentAmber}"
+                                   FontSize="13" FontWeight="SemiBold" FontFamily="Segoe UI" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock Grid.Row="1" Text="{Binding ConfirmationDescription}"
+                               Foreground="#F9FAFB" FontSize="13" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                    <TextBlock Grid.Row="1" Text="{Binding ConfirmationReason}"
+                               Foreground="#9CA3AF" FontSize="12" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,22,0,0"/>
+                    <WrapPanel Grid.Row="2" Margin="0,12,0,0">
+                        <Button Content="Confirm" Style="{StaticResource PrimaryButton}" Click="ConfirmActionButton_Click" Margin="0,0,10,0"/>
+                        <Button Content="Cancel" Style="{StaticResource DangerButton}" Click="DenyActionButton_Click"/>
+                    </WrapPanel>
+                </Grid>
+            </Border>
 
-                <!-- Left: Start / Stop -->
-                <WrapPanel>
-                    <Button Content="{Binding StartButtonLabel}"
-                            Style="{StaticResource PrimaryButton}"
-                            Click="StartListeningButton_Click"
-                            Margin="0,0,10,0"/>
-                    <Button Content="Stop"
-                            Style="{StaticResource DangerButton}"
-                            Click="StopButton_Click"/>
-                </WrapPanel>
-            </DockPanel>
-        </Border>
+        </Grid>
 
     </Grid>
 </Window>

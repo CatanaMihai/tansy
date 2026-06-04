@@ -124,6 +124,9 @@ public sealed class ContextWindowPolicyService : IContextWindowPolicy
             AppAliases = BuildRelevantAliases(longTermMemory.AppAliases, speechUnderstandingResult.NormalizedTranscript),
             PreferredBrowser = longTermMemory.PreferredBrowser,
             PreferredMusicApp = longTermMemory.PreferredMusicApp,
+            PreferredMusicSource = longTermMemory.PreferredMusicSource,
+            CalendarConnectorConfigured = longTermMemory.CalendarConnectorConfigured,
+            EmailConnectorConfigured = longTermMemory.EmailConnectorConfigured,
             RecentTargets = [],
             RecentSites = [],
             RecentTasks = []

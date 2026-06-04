@@ -7,11 +7,27 @@ namespace Clicky.Windows.Services.Assistant;
 
 public sealed class IntentGateService : IIntentGateService
 {
-    public IntentGateDecision Evaluate(
+    private readonly IMusicPlaybackSkill musicPlaybackSkill;
+    private readonly ICalendarReadService calendarReadService;
+    private readonly IEmailReadService emailReadService;
+
+    public IntentGateService(
+        IMusicPlaybackSkill initializedMusicPlaybackSkill,
+        ICalendarReadService initializedCalendarReadService,
+        IEmailReadService initializedEmailReadService)
+    {
+        musicPlaybackSkill = initializedMusicPlaybackSkill;
+        calendarReadService = initializedCalendarReadService;
+        emailReadService = initializedEmailReadService;
+    }
+
+    public async Task<IntentGateDecision> EvaluateAsync(
         SpeechUnderstandingResult speechUnderstandingResult,
         DesktopObservation observation,
         TaskMemory taskMemory,
-        bool isContinuousConversationRunning)
+        LongTermMemory longTermMemory,
+        bool isContinuousConversationRunning,
+        CancellationToken cancellationToken)
     {
         if (ShouldIgnoreAmbientTurn(speechUnderstandingResult, observation))
         {
@@ -22,6 +38,42 @@ public sealed class IntentGateService : IIntentGateService
                 GatingSummary = "ambient audio gate",
                 TokenSavingSummary = "anthropic skipped for likely background music or ambient speech.",
                 ContextWindowMode = "ambient_audio_suppressed"
+            };
+        }
+
+        ConnectorReadResult calendarResult = await calendarReadService.ReadAsync(
+            speechUnderstandingResult.NormalizedTranscript,
+            cancellationToken);
+        if (calendarResult.WasHandled)
+        {
+            return BuildConnectorDecision("calendar_read_skill", calendarResult);
+        }
+
+        ConnectorReadResult emailResult = await emailReadService.ReadAsync(
+            speechUnderstandingResult.NormalizedTranscript,
+            cancellationToken);
+        if (emailResult.WasHandled)
+        {
+            return BuildConnectorDecision("email_read_skill", emailResult);
+        }
+
+        if (musicPlaybackSkill.TryBuildPlan(
+            speechUnderstandingResult.NormalizedTranscript,
+            observation,
+            longTermMemory,
+            out DesktopActionPlan musicPlan,
+            out string musicResponse,
+            out string musicSkillSummary))
+        {
+            return new IntentGateDecision
+            {
+                ShouldSkipAnthropic = true,
+                LocalOnlyResponse = musicResponse,
+                LocalActionPlan = musicPlan,
+                GatingSummary = musicSkillSummary,
+                TokenSavingSummary = "anthropic skipped for deterministic music skill routing.",
+                ContextWindowMode = isContinuousConversationRunning ? "continuous_music_skill" : "music_skill",
+                AppliedSkillName = musicSkillSummary
             };
         }
 
@@ -56,6 +108,26 @@ public sealed class IntentGateService : IIntentGateService
             GatingSummary = "anthropic planning enabled",
             TokenSavingSummary = "anthropic planning enabled for this actionable turn.",
             ContextWindowMode = speechUnderstandingResult.ReusesTaskContext ? "task_follow_up" : "fresh_turn"
+        };
+    }
+
+    private static IntentGateDecision BuildConnectorDecision(string skillName, ConnectorReadResult result)
+    {
+        string tokenSavingSummary = result.WasSuccessful
+            ? "anthropic skipped for connector-backed read query."
+            : result.IsConnectorConfigured
+                ? "anthropic skipped because the read service handled the query with a connector-side failure."
+                : "anthropic skipped because no connector-backed read path is configured yet.";
+
+        return new IntentGateDecision
+        {
+            ShouldSkipAnthropic = true,
+            LocalOnlyResponse = result.SpokenResponse,
+            GatingSummary = result.Summary,
+            TokenSavingSummary = tokenSavingSummary,
+            ContextWindowMode = "connector_read",
+            AppliedSkillName = skillName,
+            ConnectorConfigured = result.IsConnectorConfigured
         };
     }
 

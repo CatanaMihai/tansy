@@ -7,124 +7,6 @@ namespace Tansy.Windows.Services.Desktop;
 
 public sealed class MediaSessionService : IMediaSessionService
 {
-    private readonly object heldPlaybackLock = new();
-    private List<GlobalSystemMediaTransportControlsSession> heldSessions = [];
-    private HashSet<string> sessionIdsThatCannotPause = [];
-
-    public async Task HoldPlaybackAsync(CancellationToken cancellationToken)
-    {
-        List<GlobalSystemMediaTransportControlsSession> pausedSessions = [];
-        HashSet<string> unpausableSessionIds = [];
-        foreach (GlobalSystemMediaTransportControlsSession session in await GetPlayingSessionsAsync(cancellationToken))
-        {
-            bool wasPaused = false;
-            try
-            {
-                wasPaused = await session.TryPauseAsync().AsTask(cancellationToken);
-                for (int attempt = 0; attempt < 10 && wasPaused && IsPlaying(session); attempt += 1)
-                {
-                    await Task.Delay(100, cancellationToken);
-                }
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                TansyWindowsLogger.LogException("MediaSessionService.HoldPlaybackAsync", exception);
-            }
-
-            if (wasPaused && !IsPlaying(session))
-            {
-                pausedSessions.Add(session);
-            }
-            else
-            {
-                unpausableSessionIds.Add(session.SourceAppUserModelId);
-            }
-        }
-
-        lock (heldPlaybackLock)
-        {
-            heldSessions = [.. heldSessions, .. pausedSessions];
-            sessionIdsThatCannotPause = unpausableSessionIds;
-        }
-
-        TansyWindowsLogger.Log($"MediaSessionService: paused {pausedSessions.Count} media session(s) while listening, {unpausableSessionIds.Count} could not be paused.");
-    }
-
-    public async Task ReleaseHeldPlaybackAsync(bool shouldResume)
-    {
-        List<GlobalSystemMediaTransportControlsSession> sessionsToResume;
-        lock (heldPlaybackLock)
-        {
-            sessionsToResume = heldSessions;
-            heldSessions = [];
-        }
-
-        // If the user asked for something else to play, the old video or song should stay paused.
-        if (sessionsToResume.Count == 0 || !shouldResume || await HasPlaybackStartedSinceHoldAsync(CancellationToken.None))
-        {
-            return;
-        }
-
-        foreach (GlobalSystemMediaTransportControlsSession session in sessionsToResume)
-        {
-            try
-            {
-                bool wasResumed = await session.TryPlayAsync().AsTask();
-                TansyWindowsLogger.Log($"MediaSessionService: resumed {session.SourceAppUserModelId} = {wasResumed}.");
-            }
-            catch (Exception exception)
-            {
-                // The app may have been closed in the meantime.
-                TansyWindowsLogger.LogException("MediaSessionService.ReleaseHeldPlaybackAsync", exception);
-            }
-        }
-    }
-
-    public async Task<bool> HasPlaybackStartedSinceHoldAsync(CancellationToken cancellationToken)
-    {
-        IReadOnlyList<GlobalSystemMediaTransportControlsSession> playingSessions = await GetPlayingSessionsAsync(cancellationToken);
-        lock (heldPlaybackLock)
-        {
-            return playingSessions.Any(session => !sessionIdsThatCannotPause.Contains(session.SourceAppUserModelId));
-        }
-    }
-
-    private static async Task<IReadOnlyList<GlobalSystemMediaTransportControlsSession>> GetPlayingSessionsAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            GlobalSystemMediaTransportControlsSessionManager manager =
-                await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(cancellationToken);
-            return manager.GetSessions().Where(IsPlaying).ToList();
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            TansyWindowsLogger.LogException("MediaSessionService.GetPlayingSessionsAsync", exception);
-            return [];
-        }
-    }
-
-    private static bool IsPlaying(GlobalSystemMediaTransportControlsSession session)
-    {
-        try
-        {
-            return session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-        }
-        catch
-        {
-            // The app closed while it was being checked.
-            return false;
-        }
-    }
-
-    private bool IsHeld(string sessionId)
-    {
-        lock (heldPlaybackLock)
-        {
-            return heldSessions.Any(session => session.SourceAppUserModelId == sessionId);
-        }
-    }
-
     public async Task<IReadOnlyList<MediaSessionInfo>> GetActiveSessionsAsync(CancellationToken cancellationToken)
     {
         try
@@ -152,7 +34,7 @@ public sealed class MediaSessionService : IMediaSessionService
                         SessionId = session.SourceAppUserModelId ?? Guid.NewGuid().ToString(),
                         Title = props.Title,
                         Artist = props.Artist,
-                        IsPlaying = isPlaying || IsHeld(session.SourceAppUserModelId ?? "")
+                        IsPlaying = isPlaying
                     });
                 }
                 catch (Exception ex)

@@ -27,7 +27,6 @@ public sealed class ConversationOrchestrator
     private readonly IPermissionService permissionService;
     private readonly IDesktopStateService desktopStateService;
     private readonly IDesktopActionExecutor desktopActionExecutor;
-    private readonly ISystemControlService systemControlService;
     private readonly ISpeechUnderstandingService speechUnderstandingService;
     private readonly IMemoryStore memoryStore;
     private readonly IIntentGateService intentGateService;
@@ -50,31 +49,38 @@ public sealed class ConversationOrchestrator
 
     private AssistantMemorySnapshot assistantMemorySnapshot;
     private CancellationTokenSource? activeInteractionCancellationTokenSource;
-    private CancellationTokenSource? confirmationListeningCts;
     private bool hasStarted;
     private bool isInteractionLockHeld;
-    private bool isWaitingForVoiceConfirmation;
     private bool confirmationApproved;
+    private StreamingSpeech? currentStreamingSpeech;
     private string lastExecutionSummary = "";
     private readonly List<string> executionTrace = [];
     private Stopwatch? activeInteractionStopwatch;
 
-    // Wake word + continuous conversation (plan §5).
+    // Hands-free requests, which start with the wake word and need no keys.
+    private static readonly TimeSpan PatienceAfterWakeWord = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PatienceAfterQuestion = TimeSpan.FromSeconds(7);
+    private static readonly TimeSpan PatienceInConversation = TimeSpan.FromSeconds(25);
+    private static readonly TimeSpan LongestRequest = TimeSpan.FromSeconds(40);
+    private const int MaximumNoiseOnlyTurns = 2;
     private readonly IWakeWordService? wakeWordService;
     private readonly AssistantInteractionOptions interactionOptions;
+    private readonly SemaphoreSlim takingOverLock = new(1, 1);
+    private Task handsFreeTask = Task.CompletedTask;
+    private CancellationTokenSource? handsFreeCts;
     private TaskCompletionSource? turnCompletionSource;
-    private CancellationTokenSource? continuousModeCts;
-    private bool isContinuousConversationRunning;
-    private bool stopPhraseRequested;
+    private bool isHandsFree;
+    private bool isConversationMode;
+    private bool isTakingOver;
+    private bool wasInterrupted;
+    private bool hasAskedToStop;
+    private bool lastReplyWasQuestion;
     private int consecutiveNoiseOnlyTurnCount;
-    private const int MaximumNoiseOnlyTurns = 2;
 
     // Whisper commonly produces these from background noise.
     private static readonly string[] NoiseOnlyTranscripts = ["", "you", "thank you", "thanks", "thanks for watching", "bye", "um", "uh", "hmm"];
-    private bool isSpeechPlaybackActive;
-    private Task pushToTalkHoldTask = Task.CompletedTask;
     private readonly IMediaSessionService mediaSessionService;
-    private static readonly string[] StopPhrases = ["tansy stop", "stop listening", "cancel that", "stop tansy"];
+    private readonly IOtherAppsVolume otherAppsVolume;
 
     public event EventHandler? StateChanged;
     public event EventHandler<ActivityLogEntry>? ActivityLogged;
@@ -146,8 +152,8 @@ public sealed class ConversationOrchestrator
         IPermissionService initializedPermissionService,
         IDesktopStateService initializedDesktopStateService,
         IDesktopActionExecutor initializedDesktopActionExecutor,
-        ISystemControlService initializedSystemControlService,
         IMediaSessionService initializedMediaSessionService,
+        IOtherAppsVolume initializedOtherAppsVolume,
         ISpeechUnderstandingService initializedSpeechUnderstandingService,
         IMemoryStore initializedMemoryStore,
         IIntentGateService initializedIntentGateService,
@@ -172,8 +178,8 @@ public sealed class ConversationOrchestrator
         permissionService = initializedPermissionService;
         desktopStateService = initializedDesktopStateService;
         desktopActionExecutor = initializedDesktopActionExecutor;
-        systemControlService = initializedSystemControlService;
         mediaSessionService = initializedMediaSessionService;
+        otherAppsVolume = initializedOtherAppsVolume;
         speechUnderstandingService = initializedSpeechUnderstandingService;
         memoryStore = initializedMemoryStore;
         intentGateService = initializedIntentGateService;
@@ -189,15 +195,12 @@ public sealed class ConversationOrchestrator
         assistantMemorySnapshot = memoryStore.Load();
 
         transcriptionProvider.PartialTranscriptUpdated += HandlePartialTranscriptUpdated;
-        speechPlaybackClient.PlaybackStarted += HandleSpeechPlaybackStarted;
-        speechPlaybackClient.PlaybackCompleted += HandleSpeechPlaybackCompleted;
         globalPushToTalkService.PushToTalkPressed += HandlePushToTalkPressed;
         globalPushToTalkService.PushToTalkReleased += HandlePushToTalkReleased;
 
         if (wakeWordService is not null)
         {
             wakeWordService.WakeWordDetected += HandleWakeWordDetected;
-            wakeWordService.StopPhraseDetected += HandleStopPhraseDetected;
         }
 
         _ = Task.Run(() => ProcessQueueAsync(queueCts.Token));
@@ -247,11 +250,9 @@ public sealed class ConversationOrchestrator
             return;
         }
 
-        stopPhraseRequested = true;
-        continuousModeCts?.Cancel();
+        handsFreeCts?.Cancel();
         activeInteractionCancellationTokenSource?.Cancel();
-        RestoreSystemAudioAfterListening();
-        await mediaSessionService.ReleaseHeldPlaybackAsync(shouldResume: true);
+        otherAppsVolume.Restore();
 
         // Drain and reset the task queue.
         queueCts.Cancel();
@@ -343,7 +344,6 @@ public sealed class ConversationOrchestrator
         }
 
         confirmationApproved = true;
-        isWaitingForVoiceConfirmation = false;
         if (confirmationSemaphore.CurrentCount == 0)
         {
             confirmationSemaphore.Release();
@@ -358,7 +358,6 @@ public sealed class ConversationOrchestrator
         }
 
         confirmationApproved = false;
-        isWaitingForVoiceConfirmation = false;
         if (confirmationSemaphore.CurrentCount == 0)
         {
             confirmationSemaphore.Release();
@@ -446,12 +445,13 @@ public sealed class ConversationOrchestrator
                 LikelyMentionedApps = []
             };
 
+            Task<IReadOnlyList<CompanionScreenCapture>> screenCapturesTask = screenCaptureService.CaptureAllScreensAsync(cancellationToken);
             LatestTranscriptConfidence = 1.0;
             AssistantConfidenceSummary = $"{runtimeCapabilityProfile.RuntimeMode} {runtimeCapabilityProfile.QualitySummary}; typed input (confidence 1.00)";
             AppendExecutionTrace($"typed input locked: {text}");
             NotifyStateChanged();
 
-            await AnswerRequestAsync(speechUnderstandingResult, cancellationToken);
+            await AnswerRequestAsync(speechUnderstandingResult, screenCapturesTask, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -478,48 +478,28 @@ public sealed class ConversationOrchestrator
 
     private async void HandlePushToTalkPressed(object? sender, EventArgs e)
     {
-        if (isWaitingForVoiceConfirmation)
+        if (!await takingOverLock.WaitAsync(0))
         {
-            try
-            {
-                confirmationListeningCts = new CancellationTokenSource();
-                LastTranscript = "Starting microphone for confirmation...";
-                StatusHeadline = "Starting microphone...";
-                StatusDetail = "Getting ready to hear your confirmation.";
-                NotifyStateChanged();
-                await overlayPointerService.ShowProcessingAsync(confirmationListeningCts.Token);
-                SilenceComputerForListening();
-                await transcriptionProvider.StartStreamingSessionAsync(confirmationListeningCts.Token);
-                LastTranscript = "Say 'yes' to confirm or 'no' to cancel...";
-                StatusHeadline = "Listening for confirmation...";
-                StatusDetail = "Say 'yes' to confirm or 'no' to cancel.";
-                NotifyStateChanged();
-                await overlayPointerService.ShowListeningAsync(confirmationListeningCts.Token);
-            }
-            catch (Exception exception)
-            {
-                TansyWindowsLogger.LogException("HandlePushToTalkPressed (confirmation)", exception);
-                RestoreSystemAudioAfterListening();
-            }
             return;
         }
 
-        bool interruptedSpeech = await InterruptAssistantSpeechIfActiveAsync();
-        if (!await interactionLock.WaitAsync(interruptedSpeech ? 1500 : 0))
+        try
         {
-            return;
+            await TakeOverAsync();
+            if (!await interactionLock.WaitAsync(LongestWaitToTakeOver))
+            {
+                otherAppsVolume.Restore();
+                return;
+            }
+        }
+        finally
+        {
+            takingOverLock.Release();
         }
 
         isInteractionLockHeld = true;
-
-        // Free the microphone from the always-on wake recognizer during a hardware
-        // push-to-talk turn (continuous mode pauses it separately).
-        if (!isContinuousConversationRunning)
-        {
-            wakeWordService?.Pause();
-            SilenceComputerForListening();
-            pushToTalkHoldTask = mediaSessionService.HoldPlaybackAsync(CancellationToken.None);
-        }
+        wakeWordService?.Pause();
+        otherAppsVolume.Dim();
 
         try
         {
@@ -545,7 +525,6 @@ public sealed class ConversationOrchestrator
             NotifyStateChanged();
 
             await overlayPointerService.ShowProcessingAsync(activeInteractionCancellationTokenSource.Token);
-            SilenceComputerForListening();
             await transcriptionProvider.StartStreamingSessionAsync(activeInteractionCancellationTokenSource.Token);
 
             VoiceState = CompanionVoiceState.Processing;
@@ -558,9 +537,8 @@ public sealed class ConversationOrchestrator
         catch (Exception exception)
         {
             TansyWindowsLogger.LogException("HandlePushToTalkPressed", exception);
-            RestoreSystemAudioAfterListening();
-            await pushToTalkHoldTask;
-            await mediaSessionService.ReleaseHeldPlaybackAsync(shouldResume: true);
+            otherAppsVolume.Restore();
+            wakeWordService?.Resume();
             VoiceState = CompanionVoiceState.Error;
             LastTranscript = exception.Message;
             StatusHeadline = "Tansy could not start listening.";
@@ -572,18 +550,13 @@ public sealed class ConversationOrchestrator
 
     private async void HandlePushToTalkReleased(object? sender, EventArgs e)
     {
-        if (isWaitingForVoiceConfirmation && confirmationListeningCts is not null)
-        {
-            await HandleConfirmationReleaseAsync();
-            return;
-        }
-
         if (activeInteractionCancellationTokenSource is null)
         {
             return;
         }
 
         CancellationToken cancellationToken = activeInteractionCancellationTokenSource.Token;
+        bool shouldStartConversation = false;
 
         try
         {
@@ -595,8 +568,12 @@ public sealed class ConversationOrchestrator
 
             await overlayPointerService.ShowProcessingAsync(cancellationToken);
 
+            // Taken while the words are still being worked out, and shows what the user was looking at.
+            Task<IReadOnlyList<CompanionScreenCapture>> screenCapturesTask = Task.Run(() => screenCaptureService.CaptureAllScreensAsync(cancellationToken), cancellationToken);
             FinalTranscriptResult finalTranscriptResult = await transcriptionProvider.StopStreamingSessionAsync(cancellationToken);
-            RestoreSystemAudioAfterListening();
+            // From here on the wake word interrupts whatever Tansy is doing.
+            wakeWordService?.Resume();
+            LogTiming("heard the request");
             SpeechUnderstandingResult speechUnderstandingResult = speechUnderstandingService.UnderstandTranscript(
                 finalTranscriptResult,
                 assistantMemorySnapshot.CurrentTaskMemory,
@@ -609,18 +586,31 @@ public sealed class ConversationOrchestrator
             AppendExecutionTrace($"transcript locked: {speechUnderstandingResult.NormalizedTranscript}");
             NotifyStateChanged();
 
-            // Whisper has no live text, so "Tansy stop" is first readable here.
-            if (isContinuousConversationRunning && ContainsStopPhrase(finalTranscriptResult.Text))
+            if (await IsRequestToStopAsync(finalTranscriptResult.Text, cancellationToken))
             {
-                stopPhraseRequested = true;
+                hasAskedToStop = true;
+                VoiceState = CompanionVoiceState.Idle;
+                NotifyStateChanged();
                 return;
             }
 
             // In hands-free mode, coughs and typing should not get a spoken reply.
-            if (isContinuousConversationRunning && NoiseOnlyTranscripts.Contains(speechUnderstandingResult.NormalizedTranscript))
+            if (isHandsFree && NoiseOnlyTranscripts.Contains(speechUnderstandingResult.NormalizedTranscript))
             {
                 consecutiveNoiseOnlyTurnCount += 1;
                 return;
+            }
+
+            if (SpokenCommand.EntersConversation(finalTranscriptResult.Text, out bool hasTopic))
+            {
+                TansyWindowsLogger.Log("ConversationOrchestrator: conversation mode is on.");
+                isConversationMode = true;
+                shouldStartConversation = !isHandsFree;
+                if (!hasTopic)
+                {
+                    await SpeakSafelyAsync("Sure, let's talk. Just say stop when you're done.", cancellationToken);
+                    return;
+                }
             }
 
             if (speechUnderstandingResult.IsLowConfidence)
@@ -629,12 +619,11 @@ public sealed class ConversationOrchestrator
                 return;
             }
 
-            await AnswerRequestAsync(speechUnderstandingResult, cancellationToken);
+            await AnswerRequestAsync(speechUnderstandingResult, screenCapturesTask, cancellationToken);
         }
         catch (OperationCanceledException)
         {
             TansyWindowsLogger.Log("HandlePushToTalkReleased: operation cancelled.");
-            RestoreSystemAudioAfterListening();
             VoiceState = CompanionVoiceState.Idle;
             StatusHeadline = "Tansy stopped the current interaction.";
             StatusDetail = "You can try again immediately.";
@@ -643,7 +632,6 @@ public sealed class ConversationOrchestrator
         catch (Exception exception)
         {
             TansyWindowsLogger.LogException("HandlePushToTalkReleased", exception);
-            RestoreSystemAudioAfterListening();
             VoiceState = CompanionVoiceState.Error;
             LastTranscript = exception.Message;
             StatusHeadline = "Tansy hit a Windows-side error.";
@@ -653,36 +641,43 @@ public sealed class ConversationOrchestrator
         }
         finally
         {
-            RestoreSystemAudioAfterListening();
             PendingConfirmation = null;
             await overlayPointerService.HideAsync(CancellationToken.None);
             activeInteractionCancellationTokenSource = null;
             ReleaseInteractionLockIfHeld();
-
-            // Resume the wake recognizer after a plain push-to-talk turn. In
-            // continuous mode the conversation driver owns pause/resume instead.
-            if (!isContinuousConversationRunning)
+            if (hasStarted)
             {
-                await pushToTalkHoldTask;
-                await mediaSessionService.ReleaseHeldPlaybackAsync(shouldResume: true);
-                if (hasStarted)
+                wakeWordService?.Resume();
+            }
+
+            if (!isHandsFree && !isTakingOver)
+            {
+                if (shouldStartConversation && hasStarted && !cancellationToken.IsCancellationRequested)
                 {
-                    wakeWordService?.Resume();
+                    handsFreeTask = RunHandsFreeAsync(null, startsInConversationMode: true);
+                }
+                else
+                {
+                    otherAppsVolume.Restore();
                 }
             }
 
-            // Signal any awaiting continuous-conversation driver that this turn is done.
+            // Signal the hands-free loop, if there is one, that this turn is done.
             turnCompletionSource?.TrySetResult();
         }
     }
 
     // Everything after the words are known, shared by voice and typed requests.
-    private async Task AnswerRequestAsync(SpeechUnderstandingResult speechUnderstandingResult, CancellationToken cancellationToken)
+    private async Task AnswerRequestAsync(
+        SpeechUnderstandingResult speechUnderstandingResult,
+        Task<IReadOnlyList<CompanionScreenCapture>> screenCapturesTask,
+        CancellationToken cancellationToken)
     {
         StreamingSpeech streamingSpeech = new(sentences => SpeakSentencesSafelyAsync(sentences, cancellationToken));
+        currentStreamingSpeech = streamingSpeech;
         try
         {
-            await AnswerRequestAsync(speechUnderstandingResult, streamingSpeech, cancellationToken);
+            await AnswerRequestAsync(speechUnderstandingResult, screenCapturesTask, streamingSpeech, cancellationToken);
         }
         finally
         {
@@ -692,10 +687,11 @@ public sealed class ConversationOrchestrator
 
     private async Task AnswerRequestAsync(
         SpeechUnderstandingResult speechUnderstandingResult,
+        Task<IReadOnlyList<CompanionScreenCapture>> screenCapturesTask,
         StreamingSpeech streamingSpeech,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<CompanionScreenCapture> screenCaptures = await screenCaptureService.CaptureAllScreensAsync(cancellationToken);
+        IReadOnlyList<CompanionScreenCapture> screenCaptures = await screenCapturesTask;
         if (screenCaptures.Count == 0)
         {
             throw new InvalidOperationException("Tansy could not capture any displays on Windows.");
@@ -717,7 +713,7 @@ public sealed class ConversationOrchestrator
             assistantMemorySnapshot.LongTermMemory,
             assistantMemorySnapshot.SessionTurns,
             conversationHistory,
-            isContinuousConversationRunning);
+            isHandsFree);
         TokenSavingModeSummary = contextWindowSnapshot.TokenSavingSummary;
         ContextWindowModeSummary = $"{contextWindowSnapshot.ContextWindowMode} ({(contextWindowSnapshot.ReusedTaskContext ? "reused task context" : "fresh task context")})";
 
@@ -726,7 +722,7 @@ public sealed class ConversationOrchestrator
             observation,
             planningTaskMemory,
             assistantMemorySnapshot.LongTermMemory,
-            isContinuousConversationRunning,
+            isHandsFree,
             cancellationToken);
         TokenSavingModeSummary = intentGateDecision.TokenSavingSummary;
         ContextWindowModeSummary = $"{intentGateDecision.ContextWindowMode} ({(contextWindowSnapshot.ReusedTaskContext ? "reused task context" : "fresh task context")})";
@@ -776,9 +772,11 @@ public sealed class ConversationOrchestrator
         }
         else
         {
+            LogTiming("looked at the desktop");
             ReadingContext? reading = usesSubscriptionPlanner
                 ? await readingContextService.CaptureAsync(observation, cancellationToken)
                 : null;
+            LogTiming("read the window in use");
             DesktopObservation planningObservation = CreatePlanningObservation(observation, contextWindowSnapshot.SelectedScreenCaptures, reading);
             planResponse = await desktopPlanningClient.PlanActionsAsync(
                 new DesktopPlanningRequest
@@ -799,6 +797,7 @@ public sealed class ConversationOrchestrator
                     RecentTurns = contextWindowSnapshot.RecentTurns,
                     RuntimeCapabilityProfile = runtimeCapabilityProfile,
                     Model = SelectedModel,
+                    IsConversation = isConversationMode,
                     PlannerMode = "fast_planner"
                 },
                 onNarrationUpdate: update =>
@@ -807,6 +806,11 @@ public sealed class ConversationOrchestrator
                     {
                         streamingSpeech.SayWhileWaiting("Let me look that up.");
                         return;
+                    }
+
+                    if (VoiceState != CompanionVoiceState.Responding)
+                    {
+                        LogTiming("first words of the answer");
                     }
 
                     VoiceState = CompanionVoiceState.Responding;
@@ -822,7 +826,7 @@ public sealed class ConversationOrchestrator
         }
 
         // Holding the shortcut is deliberate, so only hands-free listening can overhear something.
-        if (planResponse.ShouldIgnore && isContinuousConversationRunning)
+        if (planResponse.ShouldIgnore && isHandsFree)
         {
             TansyWindowsLogger.Log("ConversationOrchestrator: ignored speech that was not meant for Tansy.");
             consecutiveNoiseOnlyTurnCount += 1;
@@ -885,7 +889,6 @@ public sealed class ConversationOrchestrator
                 streamingSpeech.SayWhileWaiting(planResponse.SpokenResponse);
             }
 
-            await ReleaseHeldPlaybackForPlanAsync(planResponse.Plan, cancellationToken);
             DesktopExecutionResult executionResult = await desktopActionExecutor.ExecutePlanAsync(
                 planResponse.Plan,
                 observation,
@@ -1021,38 +1024,6 @@ public sealed class ConversationOrchestrator
             streamingSpeech);
     }
 
-    private async Task HandleConfirmationReleaseAsync()
-    {
-        try
-        {
-            FinalTranscriptResult finalTranscriptResult = await transcriptionProvider.StopStreamingSessionAsync(confirmationListeningCts!.Token);
-            RestoreSystemAudioAfterListening();
-            string answer = finalTranscriptResult.Text.ToLowerInvariant().Trim();
-            confirmationApproved = SoundsLikeYes(answer) && !SoundsLikeNo(answer);
-            LastTranscript = finalTranscriptResult.Text;
-            NotifyStateChanged();
-            if (confirmationSemaphore.CurrentCount == 0)
-            {
-                confirmationSemaphore.Release();
-            }
-        }
-        catch (Exception exception)
-        {
-            TansyWindowsLogger.LogException("HandlePushToTalkReleased (confirmation)", exception);
-            RestoreSystemAudioAfterListening();
-            confirmationApproved = false;
-            if (confirmationSemaphore.CurrentCount == 0)
-            {
-                confirmationSemaphore.Release();
-            }
-        }
-        finally
-        {
-            RestoreSystemAudioAfterListening();
-            confirmationListeningCts = null;
-        }
-    }
-
     private async Task HandleLowConfidenceTranscriptAsync(
         SpeechUnderstandingResult speechUnderstandingResult,
         CancellationToken cancellationToken)
@@ -1107,6 +1078,11 @@ public sealed class ConversationOrchestrator
         string confirmationPrompt = usesSubscriptionPlanner
             ? string.IsNullOrWhiteSpace(planResponse.ConfirmationReason) ? "Just to check, shall I go ahead with that?" : planResponse.ConfirmationReason
             : $"should i {actionSummary.Replace("_", " ")} on {targetDescription}? just say yes or no.";
+        if (currentStreamingSpeech is not null)
+        {
+            await currentStreamingSpeech.PauseAsync();
+        }
+
         await SpeakSafelyAsync(confirmationPrompt, cancellationToken);
 
         // Automatically listen for a spoken "yes"/"no" — no key press needed. The UI
@@ -1134,15 +1110,16 @@ public sealed class ConversationOrchestrator
     // resolved by voice or by a UI button (token cancelled).
     private async Task ListenForSpokenConfirmationAsync(CancellationToken cancellationToken)
     {
-        for (int attempt = 0; attempt < 3 && !cancellationToken.IsCancellationRequested; attempt++)
+        const int MaximumAttempts = 2;
+        for (int attempt = 1; attempt <= MaximumAttempts && !cancellationToken.IsCancellationRequested; attempt++)
         {
             string answer = "";
             try
             {
                 await overlayPointerService.ShowListeningAsync(cancellationToken);
-                SilenceComputerForListening();
+                wakeWordService?.Pause();
                 await transcriptionProvider.StartStreamingSessionAsync(cancellationToken);
-                bool gotSpeech = await WaitForUtteranceEndAsync(cancellationToken, cancellationToken);
+                bool gotSpeech = await WaitForUtteranceEndAsync(PatienceAfterQuestion, cancellationToken);
 
                 if (gotSpeech)
                 {
@@ -1167,7 +1144,7 @@ public sealed class ConversationOrchestrator
             }
             finally
             {
-                RestoreSystemAudioAfterListening();
+                wakeWordService?.Resume();
             }
 
             if (cancellationToken.IsCancellationRequested)
@@ -1188,8 +1165,18 @@ public sealed class ConversationOrchestrator
                 return;
             }
 
-            // Unclear answer — prompt once more and retry.
-            await SpeakSafelyAsync("sorry, was that a yes or a no?", cancellationToken);
+            if (attempt < MaximumAttempts)
+            {
+                await SpeakSafelyAsync("Sorry, was that a yes or a no?", cancellationToken);
+            }
+        }
+
+        // No answer means no. Waiting on would leave Tansy stuck.
+        if (!cancellationToken.IsCancellationRequested && confirmationSemaphore.CurrentCount == 0)
+        {
+            TansyWindowsLogger.Log("ConversationOrchestrator: nobody answered the question, so nothing was done.");
+            confirmationApproved = false;
+            confirmationSemaphore.Release();
         }
     }
 
@@ -1202,7 +1189,7 @@ public sealed class ConversationOrchestrator
 
     private void UpdateRememberedFacts(AssistantPlanResponse planResponse)
     {
-        const int MaximumRememberedFacts = 60;
+        const int MaximumRememberedFacts = 100;
         LongTermMemory longTermMemory = assistantMemorySnapshot.LongTermMemory;
         longTermMemory.RememberedFacts = longTermMemory.RememberedFacts
             .Where(fact => !planResponse.FactsToForget.Contains(fact, StringComparer.OrdinalIgnoreCase))
@@ -1250,7 +1237,7 @@ public sealed class ConversationOrchestrator
                 assistantMemorySnapshot.LongTermMemory,
                 assistantMemorySnapshot.SessionTurns,
                 conversationHistory,
-                isContinuousConversationRunning);
+                isHandsFree);
             StatusHeadline = "Checking how that went...";
             NotifyStateChanged();
 
@@ -1270,6 +1257,7 @@ public sealed class ConversationOrchestrator
                         observation,
                         screenCaptures,
                         await readingContextService.CaptureAsync(observation, cancellationToken)),
+                    IsConversation = isConversationMode,
                     StepsSoFar = string.Join(Environment.NewLine, stepsSoFar)
                         + (isLastLook ? Environment.NewLine + "There are no steps left. Use no actions, and say honestly how far you got." : ""),
                     ConversationHistory = contextWindowSnapshot.ConversationHistory,
@@ -1312,7 +1300,6 @@ public sealed class ConversationOrchestrator
                 await Task.Delay(CompanionTravelDelayMilliseconds, cancellationToken);
             }
 
-            await ReleaseHeldPlaybackForPlanAsync(planResponse.Plan, cancellationToken);
             executionResult = await desktopActionExecutor.ExecutePlanAsync(planResponse.Plan, observation, cancellationToken);
             AppendExecutionTraceRange(executionResult.CompletedActionSummaries);
             UpdateCurrentInteractionState(executionResult, planResponse.Plan);
@@ -1345,20 +1332,6 @@ public sealed class ConversationOrchestrator
             " ").Trim();
     }
 
-    // Next, previous and pause act on what was playing before Tansy paused it to listen.
-    private async Task ReleaseHeldPlaybackForPlanAsync(DesktopActionPlan plan, CancellationToken cancellationToken)
-    {
-        bool startsSomethingNew = plan.Actions.Any(action =>
-            action.ActionType is DesktopActionType.play_media_query or DesktopActionType.browser_open_youtube_video);
-        bool controlsCurrentMedia = plan.Actions.Any(action =>
-            action.ActionType is DesktopActionType.media_play_pause or DesktopActionType.media_next or DesktopActionType.media_previous);
-        if (startsSomethingNew || controlsCurrentMedia)
-        {
-            await mediaSessionService.ReleaseHeldPlaybackAsync(shouldResume: !startsSomethingNew);
-            await Task.Delay(controlsCurrentMedia ? 400 : 0, cancellationToken);
-        }
-    }
-
     private async Task<DesktopExecutionResult> TryRepairAsync(
         SpeechUnderstandingResult speechUnderstandingResult,
         AssistantPlanResponse originalPlanResponse,
@@ -1386,7 +1359,7 @@ public sealed class ConversationOrchestrator
             assistantMemorySnapshot.LongTermMemory,
             assistantMemorySnapshot.SessionTurns,
             conversationHistory,
-            isContinuousConversationRunning);
+            isHandsFree);
 
         AssistantPlanResponse repairedPlanResponse = await desktopPlanningClient.PlanActionsAsync(
             new DesktopPlanningRequest
@@ -1495,6 +1468,7 @@ public sealed class ConversationOrchestrator
         StreamingSpeech? streamingSpeech = null)
     {
         lastExecutionSummary = verificationSummary;
+        lastReplyWasQuestion = spokenResponse.TrimEnd().EndsWith('?');
         StreamingResponseText = spokenResponse;
         StatusHeadline = wasSuccessful ? "Tansy is ready for the next question." : "Tansy needs a clearer next step.";
         StatusDetail = verificationSummary;
@@ -2057,10 +2031,10 @@ public sealed class ConversationOrchestrator
             TimeoutException => "Sorry, that took too long and I gave up. Could you try again?",
             _ when exception.Message.Contains("limit", StringComparison.OrdinalIgnoreCase)
                 && exception.Message.Contains("could not answer", StringComparison.OrdinalIgnoreCase) =>
-                "It looks like you've reached your Claude usage limit, so I can't answer until it resets.",
+                "It looks like you've reached your usage limit, so I can't answer until it resets.",
             _ when exception.Message.Contains("login", StringComparison.OrdinalIgnoreCase)
                 || exception.Message.Contains("not installed", StringComparison.OrdinalIgnoreCase) =>
-                "I can't reach Claude at the moment. You may need to sign in to Claude Code again.",
+                "I can't reach my brain at the moment. You may need to sign in to Claude or Codex again.",
             _ => "Sorry, something went wrong on my side. Could you try that again?"
         };
         return SpeakSafelyAsync(apology, CancellationToken.None);
@@ -2110,50 +2084,6 @@ public sealed class ConversationOrchestrator
         NotifyStateChanged();
     }
 
-    private void HandleSpeechPlaybackStarted(object? sender, EventArgs e)
-    {
-        isSpeechPlaybackActive = true;
-        if (wakeWordService is not null)
-        {
-            wakeWordService.IsAssistantSpeaking = true;
-        }
-    }
-
-    private void HandleSpeechPlaybackCompleted(object? sender, EventArgs e)
-    {
-        isSpeechPlaybackActive = false;
-        if (wakeWordService is not null)
-        {
-            wakeWordService.IsAssistantSpeaking = false;
-        }
-    }
-
-    private async Task<bool> InterruptAssistantSpeechIfActiveAsync()
-    {
-        if (!isSpeechPlaybackActive || activeInteractionCancellationTokenSource is null)
-        {
-            return false;
-        }
-
-        try
-        {
-            activeInteractionCancellationTokenSource.Cancel();
-            await speechPlaybackClient.StopAsync(CancellationToken.None);
-            await Task.Delay(100);
-            return true;
-        }
-        catch (Exception exception)
-        {
-            TansyWindowsLogger.LogException("ConversationOrchestrator.InterruptAssistantSpeechIfActiveAsync", exception);
-            return false;
-        }
-    }
-
-    // Anything coming out of the speakers would be transcribed as if the user had said it.
-    private void SilenceComputerForListening() => systemControlService.MuteForListening();
-
-    private void RestoreSystemAudioAfterListening() => systemControlService.RestoreAfterListening();
-
     private void ReleaseInteractionLockIfHeld()
     {
         if (isInteractionLockHeld)
@@ -2163,76 +2093,116 @@ public sealed class ConversationOrchestrator
         }
     }
 
-    // ── Wake word + continuous conversation (plan §5) ─────────────────────
+    private void LogTiming(string step) =>
+        TansyWindowsLogger.Log($"ConversationOrchestrator: {step} at {activeInteractionStopwatch?.ElapsedMilliseconds ?? 0} ms.");
 
-    private async void HandleWakeWordDetected(object? sender, EventArgs e)
+    // Hands-free requests
+
+    private static readonly TimeSpan LongestWaitToTakeOver = TimeSpan.FromSeconds(3);
+
+    private async void HandleWakeWordDetected(object? sender, WakeCall wakeCall)
     {
-        if (!hasStarted || isContinuousConversationRunning)
+        // Someone who calls twice in a row only needs one answer.
+        if (!hasStarted || !await takingOverLock.WaitAsync(0))
         {
             return;
         }
-
-        // Skip if a push-to-talk turn is already in progress (lock held).
-        if (interactionLock.CurrentCount == 0)
-        {
-            return;
-        }
-
-        TansyWindowsLogger.Log("ConversationOrchestrator: wake word detected, opening conversation.");
-        await RunWakeConversationAsync();
-    }
-
-    private void HandleStopPhraseDetected(object? sender, EventArgs e)
-    {
-        TansyWindowsLogger.Log("ConversationOrchestrator: stop phrase detected.");
-        stopPhraseRequested = true;
-        continuousModeCts?.Cancel();
-        activeInteractionCancellationTokenSource?.Cancel();
-    }
-
-    private async Task RunWakeConversationAsync()
-    {
-        isContinuousConversationRunning = true;
-        stopPhraseRequested = false;
-        consecutiveNoiseOnlyTurnCount = 0;
-        continuousModeCts = new CancellationTokenSource();
-
-        // The wake recognizer and the full transcription pipeline both want the
-        // microphone — pause wake detection for the duration of the conversation.
-        wakeWordService?.Pause();
-        SilenceComputerForListening();
-        Task holdPlaybackTask = mediaSessionService.HoldPlaybackAsync(CancellationToken.None);
 
         try
         {
-            bool firstTurn = true;
-            while (hasStarted && !stopPhraseRequested && !continuousModeCts.IsCancellationRequested)
-            {
-                bool gotSpeech = await RunOneAutoTurnAsync(firstTurn, continuousModeCts.Token);
-                // Only noise straight after the wake word means that nobody called.
-                bool wasFalseAlarm = firstTurn && consecutiveNoiseOnlyTurnCount > 0;
-                firstTurn = false;
-                await holdPlaybackTask;
+            // Asking something in between does not end a conversation.
+            bool wasInConversation = isConversationMode;
+            otherAppsVolume.Dim();
+            wasInterrupted = await TakeOverAsync();
+            TansyWindowsLogger.Log($"ConversationOrchestrator: called with the wake word{(wasInterrupted ? ", so the current request was stopped" : "")}.");
+            handsFreeTask = RunHandsFreeAsync(wakeCall, wasInConversation);
+        }
+        catch (Exception exception)
+        {
+            TansyWindowsLogger.LogException("ConversationOrchestrator.HandleWakeWordDetected", exception);
+            otherAppsVolume.Restore();
+        }
+        finally
+        {
+            takingOverLock.Release();
+        }
+    }
 
-                // Once Tansy has started a song or a video, the user wants to hear it.
-                if (!gotSpeech || wasFalseAlarm || await mediaSessionService.HasPlaybackStartedSinceHoldAsync(CancellationToken.None) || stopPhraseRequested || consecutiveNoiseOnlyTurnCount >= MaximumNoiseOnlyTurns || !interactionOptions.ContinuousConversationEnabled)
+    // Stops whatever Tansy is doing or saying. Returns whether there was anything to stop.
+    private async Task<bool> TakeOverAsync()
+    {
+        if (interactionLock.CurrentCount > 0 && handsFreeTask.IsCompleted)
+        {
+            return false;
+        }
+
+        isTakingOver = true;
+        try
+        {
+            handsFreeCts?.Cancel();
+            activeInteractionCancellationTokenSource?.Cancel();
+            await speechPlaybackClient.StopAsync(CancellationToken.None);
+            await handsFreeTask.WaitAsync(LongestWaitToTakeOver);
+        }
+        catch (TimeoutException)
+        {
+            TansyWindowsLogger.Log("ConversationOrchestrator: the previous request is slow to stop.");
+        }
+        finally
+        {
+            isTakingOver = false;
+        }
+
+        return true;
+    }
+
+    // Answers one request and then waits for the wake word again, except in conversation mode.
+    private async Task RunHandsFreeAsync(WakeCall? wakeCall, bool startsInConversationMode)
+    {
+        isHandsFree = true;
+        isConversationMode = startsInConversationMode;
+        hasAskedToStop = false;
+        consecutiveNoiseOnlyTurnCount = 0;
+        CancellationTokenSource cts = new();
+        handsFreeCts = cts;
+        otherAppsVolume.Dim();
+
+        try
+        {
+            TimeSpan patience = wakeCall is null ? PatienceInConversation : PatienceAfterWakeWord;
+            while (hasStarted && !cts.IsCancellationRequested)
+            {
+                lastReplyWasQuestion = false;
+                bool gotRequest = await RunOneHandsFreeTurnAsync(wakeCall, patience, cts.Token);
+                wakeCall = null;
+                wasInterrupted = false;
+                // When Tansy asks something, it waits for the answer.
+                bool expectsMore = isConversationMode || lastReplyWasQuestion;
+                if (!gotRequest || hasAskedToStop || !expectsMore || consecutiveNoiseOnlyTurnCount >= MaximumNoiseOnlyTurns)
                 {
                     break;
                 }
+
+                patience = isConversationMode ? PatienceInConversation : PatienceAfterQuestion;
             }
         }
         catch (Exception exception)
         {
-            TansyWindowsLogger.LogException("ConversationOrchestrator.RunWakeConversationAsync", exception);
+            TansyWindowsLogger.LogException("ConversationOrchestrator.RunHandsFreeAsync", exception);
         }
         finally
         {
-            isContinuousConversationRunning = false;
-            continuousModeCts?.Dispose();
-            continuousModeCts = null;
-            RestoreSystemAudioAfterListening();
-            await holdPlaybackTask;
-            await mediaSessionService.ReleaseHeldPlaybackAsync(shouldResume: true);
+            if (isConversationMode)
+            {
+                TansyWindowsLogger.Log("ConversationOrchestrator: conversation mode is off.");
+            }
+
+            isHandsFree = false;
+            isConversationMode = false;
+            if (!isTakingOver)
+            {
+                otherAppsVolume.Restore();
+            }
 
             if (hasStarted)
             {
@@ -2241,70 +2211,49 @@ public sealed class ConversationOrchestrator
                 VoiceState = CompanionVoiceState.Idle;
                 NotifyStateChanged();
                 await overlayPointerService.ShowStandbyAsync(CancellationToken.None);
-                wakeWordService?.Resume();
             }
         }
     }
 
-    // Run a single auto-endpointed turn: start listening, wait for the user to
-    // finish speaking (silence), then reuse the push-to-talk processing pipeline.
-    private async Task<bool> RunOneAutoTurnAsync(bool firstTurn, CancellationToken continuousToken)
+    // Listens until the user has finished speaking, then answers the same way as push-to-talk.
+    // Returns false if nothing was said.
+    private async Task<bool> RunOneHandsFreeTurnAsync(WakeCall? wakeCall, TimeSpan patience, CancellationToken handsFreeToken)
     {
-        if (!await interactionLock.WaitAsync(0))
+        if (!await interactionLock.WaitAsync(LongestWaitToTakeOver, CancellationToken.None))
         {
             return false;
         }
 
         isInteractionLockHeld = true;
-        CancellationTokenSource cts = new();
+        CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(handsFreeToken);
         activeInteractionCancellationTokenSource = cts;
 
         try
         {
+            wakeWordService?.Pause();
             activeInteractionStopwatch = Stopwatch.StartNew();
             executionTrace.Clear();
-            executionTrace.Add(firstTurn ? "wake word opened conversation" : "continuing conversation");
-
-            VoiceState = CompanionVoiceState.Processing;
+            executionTrace.Add(wakeCall is not null ? "called with the wake word" : "continuing conversation");
             StreamingResponseText = "";
-            LastTranscript = firstTurn ? "Starting microphone..." : "Starting microphone for your follow-up...";
-            StatusHeadline = "Starting microphone...";
-            StatusDetail = interactionOptions.ContinuousConversationEnabled
-                ? "Speak now — say \"Tansy stop\" to end."
-                : "Speak now.";
-            NotifyStateChanged();
-
-            await overlayPointerService.ShowProcessingAsync(cts.Token);
-            SilenceComputerForListening();
-            await transcriptionProvider.StartStreamingSessionAsync(cts.Token);
+            await (wakeCall is null
+                ? transcriptionProvider.StartStreamingSessionAsync(cts.Token)
+                : transcriptionProvider.StartStreamingSessionAsync(wakeCall, cts.Token));
             VoiceState = CompanionVoiceState.Listening;
-            LastTranscript = firstTurn ? "Listening..." : "Listening for your follow-up...";
-            StatusHeadline = "Listening...";
-            StatusDetail = interactionOptions.ContinuousConversationEnabled
-                ? "Speak now - say \"Tansy stop\" to end."
-                : "Speak now.";
+            LastTranscript = "Listening...";
+            StatusHeadline = isConversationMode ? "Conversation mode" : "Listening...";
+            StatusDetail = isConversationMode ? "Just talk. Say \"stop\" when you're done." : "Go ahead.";
             NotifyStateChanged();
             await overlayPointerService.ShowListeningAsync(cts.Token);
 
-            bool gotSpeech = await WaitForUtteranceEndAsync(cts.Token, continuousToken);
-
-            if (!gotSpeech || stopPhraseRequested || ContainsStopPhrase(LastTranscript))
+            if (!await WaitForUtteranceEndAsync(patience, cts.Token) || cts.IsCancellationRequested)
             {
-                if (ContainsStopPhrase(LastTranscript))
-                {
-                    stopPhraseRequested = true;
-                }
-
-                await transcriptionProvider.CancelStreamingSessionAsync(CancellationToken.None);
-                RestoreSystemAudioAfterListening();
-                activeInteractionCancellationTokenSource = null;
-                ReleaseInteractionLockIfHeld();
+                await StopListeningWithoutRequestAsync();
                 return false;
             }
 
-            // Hand off to the existing release pipeline, which stops the stream,
-            // plans, executes, finishes the turn, and (in its finally) releases the
-            // lock and signals turnCompletionSource.
+            LogTiming("the user finished speaking");
+            // Timings are most useful from the moment the user starts waiting.
+            activeInteractionStopwatch = Stopwatch.StartNew();
             turnCompletionSource = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             HandlePushToTalkReleased(this, EventArgs.Empty);
             await turnCompletionSource.Task;
@@ -2313,107 +2262,94 @@ public sealed class ConversationOrchestrator
         }
         catch (Exception exception)
         {
-            TansyWindowsLogger.LogException("ConversationOrchestrator.RunOneAutoTurnAsync", exception);
-            try
+            if (!cts.IsCancellationRequested)
             {
-                await transcriptionProvider.CancelStreamingSessionAsync(CancellationToken.None);
-            }
-            catch
-            {
-                // best effort
+                TansyWindowsLogger.LogException("ConversationOrchestrator.RunOneHandsFreeTurnAsync", exception);
             }
 
-            RestoreSystemAudioAfterListening();
-            activeInteractionCancellationTokenSource = null;
-            ReleaseInteractionLockIfHeld();
+            await StopListeningWithoutRequestAsync();
             return false;
         }
     }
 
-    // Auto-endpoint detection: watch the live transcript and decide the user has
-    // finished once speech has been seen and then pauses for a short window.
-    private async Task<bool> WaitForUtteranceEndAsync(CancellationToken sessionToken, CancellationToken continuousToken)
+    private async Task StopListeningWithoutRequestAsync()
     {
-        // People pause to think while asking about something they are studying.
-        TimeSpan silenceWindow = TimeSpan.FromMilliseconds(1500);
-        TimeSpan noSpeechTimeout = TimeSpan.FromSeconds(Math.Max(4, interactionOptions.ContinuousTimeoutSeconds));
-        TimeSpan maxUtterance = TimeSpan.FromSeconds(60);
+        try
+        {
+            await transcriptionProvider.CancelStreamingSessionAsync(CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            TansyWindowsLogger.LogException("ConversationOrchestrator.StopListeningWithoutRequestAsync", exception);
+        }
 
-        DateTime start = DateTime.UtcNow;
-        DateTime lastChange = DateTime.UtcNow;
-        // Leaves time for the pause requested when the conversation opened.
-        DateTime nextPlaybackCheck = start.AddMilliseconds(2000);
+        activeInteractionCancellationTokenSource = null;
+        ReleaseInteractionLockIfHeld();
+        wakeWordService?.Resume();
+    }
+
+    // "Stop" on its own means the music, unless Tansy was talking or a conversation is going on.
+    private async Task<bool> IsRequestToStopAsync(string transcript, CancellationToken cancellationToken)
+    {
+        if (!isHandsFree || !SpokenCommand.IsStop(transcript))
+        {
+            return false;
+        }
+
+        return wasInterrupted
+            || isConversationMode
+            || !SpokenCommand.IsPlainStop(transcript)
+            || !(await mediaSessionService.GetActiveSessionsAsync(cancellationToken)).Any(session => session.IsPlaying);
+    }
+
+    // Returns true once the user has finished a request, and false when nothing was said in time.
+    private async Task<bool> WaitForUtteranceEndAsync(TimeSpan patience, CancellationToken cancellationToken)
+    {
+        // For providers that only send live text.
+        TimeSpan silenceWindow = TimeSpan.FromMilliseconds(1500);
+        Stopwatch sinceStart = Stopwatch.StartNew();
+        Stopwatch sinceLastWord = Stopwatch.StartNew();
         string lastSeen = "";
         bool gotSpeech = false;
 
-        while (true)
+        while (!cancellationToken.IsCancellationRequested)
         {
-            if (sessionToken.IsCancellationRequested || continuousToken.IsCancellationRequested || stopPhraseRequested)
-            {
-                return gotSpeech;
-            }
-
-            try
-            {
-                await Task.Delay(150, sessionToken);
-            }
-            catch (OperationCanceledException)
-            {
-                return gotSpeech;
-            }
-
             string current = LastTranscript;
-            bool meaningful = !string.IsNullOrWhiteSpace(current)
-                && !current.StartsWith("Listening", StringComparison.OrdinalIgnoreCase)
-                && !current.StartsWith("Recording locally for Whisper", StringComparison.OrdinalIgnoreCase);
-
-            if (meaningful && !string.Equals(current, lastSeen, StringComparison.Ordinal))
+            if (current != lastSeen && !string.IsNullOrWhiteSpace(current) && !current.StartsWith("Listening", StringComparison.OrdinalIgnoreCase))
             {
                 lastSeen = current;
-                lastChange = DateTime.UtcNow;
+                sinceLastWord.Restart();
                 gotSpeech = true;
             }
 
-            DateTime now = DateTime.UtcNow;
-            if (isContinuousConversationRunning && !gotSpeech && now >= nextPlaybackCheck)
-            {
-                nextPlaybackCheck = now.AddMilliseconds(600);
-                // A video Tansy opened can take a few seconds to start.
-                if (await mediaSessionService.HasPlaybackStartedSinceHoldAsync(CancellationToken.None))
-                {
-                    return false;
-                }
-            }
-
-            if (gotSpeech && now - lastChange >= silenceWindow)
+            bool isQuiet = !gotSpeech || sinceLastWord.Elapsed >= silenceWindow;
+            bool? isComplete = transcriptionProvider.IsRequestComplete;
+            if (isComplete ?? (gotSpeech && isQuiet))
             {
                 return true;
             }
 
-            if (!gotSpeech && now - start >= noSpeechTimeout)
+            if (isQuiet && sinceStart.Elapsed >= patience)
             {
                 return false;
             }
 
-            if (gotSpeech && now - start >= maxUtterance)
+            if (sinceStart.Elapsed >= LongestRequest)
             {
-                return true;
+                return gotSpeech;
+            }
+
+            try
+            {
+                await Task.Delay(50, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
             }
         }
-    }
 
-    private static bool ContainsStopPhrase(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return false;
-        }
-
-        // Whisper adds punctuation, for example "Tansy, stop."
-        // It also spells the name "Tanzy" or "Tansi".
-        string lowered = new(text.ToLowerInvariant().Where(character => !char.IsPunctuation(character)).ToArray());
-        lowered = Regex.Replace(lowered, @"\btan[sz](y|i|ie|ey)\b", "tansy");
-        return StopPhrases.Any(stopPhrase => lowered.Contains(stopPhrase));
+        return false;
     }
 
     private TaskMemory BuildPlanningTaskMemory(

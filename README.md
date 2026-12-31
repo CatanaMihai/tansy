@@ -22,7 +22,10 @@ Say "Tansy", or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>, and ask:
 - "Make study notes from this page."
 - "Quiz me on what I'm reading."
 - "Skip to halfway through the song", "open Edge", "minimise everything".
-- "My statistics exam is on 12 May." It remembers what you tell it.
+- "What's the weather tonight?" It looks things up in the background and tells you. It only opens a browser when you ask it to.
+- "My statistics exam is on 12 May." It gets to know you as you talk, so "what's the weather on Friday?" means where you live. Settings shows everything it remembers.
+
+You can say it in one breath: "Tansy, pause the music". Other apps get quieter while it listens and talks, then go back to how they were. It answers one request and waits to be called again, unless it asked you something. Say the wake word while it talks to ask something else, or "Tansy, stop" to end it. For a back-and-forth, say "conversation mode" and then "stop" when you are done.
 
 A small orb follows your mouse and shows when Tansy is listening, thinking or pointing at something.
 
@@ -67,7 +70,7 @@ You need Windows 10 or 11, a microphone and the [.NET 8 SDK](https://dotnet.micr
 
 **2. Add speech recognition**
 
-Download [whisper.cpp for Windows](https://github.com/ggml-org/whisper.cpp/releases), and `ggml-small.en.bin` and `ggml-base.en.bin` from the [whisper.cpp models](https://huggingface.co/ggerganov/whisper.cpp/tree/main). Keep both models in one folder. The small one writes down what you say, and the base one checks that you really said "Tansy".
+Download [whisper.cpp for Windows](https://github.com/ggml-org/whisper.cpp/releases), and `ggml-small.en.bin` and `ggml-base.en.bin` from the [whisper.cpp models](https://huggingface.co/ggerganov/whisper.cpp/tree/main). Keep both models in one folder. The small one writes down what you say, and the base one checks that you really said the wake word.
 
 **3. Build and open Tansy**
 
@@ -75,16 +78,23 @@ Download [whisper.cpp for Windows](https://github.com/ggml-org/whisper.cpp/relea
 git clone https://github.com/CatanaMihai/tansy.git
 cd tansy
 dotnet build Tansy.Windows/Tansy.Windows.csproj
-.\Tansy.Windows\bin\Debug\net8.0-windows10.0.17763.0\Tansy.Windows.exe
+.\Tansy.Windows\bin\Debug\Tansy.Windows.exe
 ```
 
 **4. Choose your settings**
 
 - Under Advanced, set the speech recognition program (`whisper-cli.exe`) and model (`ggml-small.en.bin`).
 - Under Intelligence, choose Claude or ChatGPT.
-- Turn on Wake word if you want to say "Tansy". It is off to begin with, and <kbd>Ctrl</kbd> + <kbd>Alt</kbd> always works.
+- Turn on Wake word if you want to say "Tansy". It is off to begin with, and <kbd>Ctrl</kbd> + <kbd>Alt</kbd> always works. You can choose another word.
 
 Then choose Save and restart. Closing the window keeps Tansy running by the clock. To quit, right-click its icon there. Add `--background` to a shortcut to start it without a window.
+
+### Better hearing over music and TV (optional)
+
+"Jarvis" is much easier to hear than other wake words, because there is a trained model for it:
+
+1. Download `melspectrogram.onnx`, `embedding_model.onnx` and `hey_jarvis_v0.1.onnx` from the [openWakeWord releases](https://github.com/dscripka/openWakeWord/releases) to `C:\tools\wake-word`. The models are for non-commercial use.
+2. Set the wake word to `jarvis` in Settings.
 
 ### A more natural voice (optional)
 
@@ -109,7 +119,6 @@ Requests count towards your plan's usual limits. Subscription mode is for person
 - Tansy can control your PC, so watch what it does. It asks before actions such as closing unsaved work, but it can still make mistakes.
 - Clicking inside web pages and some apps is not fully reliable yet. See the [known issues](KNOWN_ISSUES_WINDOWS.md).
 - Speech recognition is set up for English.
-- While Tansy is talking, use <kbd>Ctrl</kbd> + <kbd>Alt</kbd> to interrupt it.
 - The default Claude model is Opus. Sonnet uses less of your allowance, but made more mistakes when checking maths.
 
 ## Other ways to run it

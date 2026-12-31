@@ -26,6 +26,4 @@ public sealed class WindowsAppSettings
     // Hybrid interaction (plan §5). Push-to-talk always remains; these are opt-in.
     public bool WakeWordEnabled { get; init; } = false;
     public string WakeWord { get; init; } = "tansy";
-    public bool ContinuousConversationEnabled { get; init; } = true;
-    public int ContinuousTimeoutSeconds { get; init; } = 8;
 }

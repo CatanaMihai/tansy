@@ -1,4 +1,3 @@
-using System.IO;
 using Tansy.Windows.Contracts;
 using Tansy.Windows.Infrastructure;
 using Tansy.Windows.Models.Desktop;
@@ -8,75 +7,6 @@ namespace Tansy.Windows.Services.Desktop;
 
 public sealed class SystemControlService : ISystemControlService
 {
-    // Remembers what was muted, so a crash while listening cannot leave the computer silent.
-    private static readonly string MutedDevicesFilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tansy", "muted-while-listening.txt");
-    private readonly object listeningMuteLock = new();
-
-    public SystemControlService()
-    {
-        RestoreAfterListening();
-    }
-
-    public void MuteForListening()
-    {
-        lock (listeningMuteLock)
-        {
-            if (File.Exists(MutedDevicesFilePath))
-            {
-                return;
-            }
-
-            try
-            {
-                using MMDeviceEnumerator enumerator = new();
-                List<MMDevice> audibleDevices = enumerator
-                    .EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
-                    .Where(device => !device.AudioEndpointVolume.Mute)
-                    .ToList();
-                Directory.CreateDirectory(Path.GetDirectoryName(MutedDevicesFilePath)!);
-                File.WriteAllLines(MutedDevicesFilePath, audibleDevices.Select(device => device.ID));
-                foreach (MMDevice device in audibleDevices)
-                {
-                    device.AudioEndpointVolume.Mute = true;
-                    device.Dispose();
-                }
-            }
-            catch (Exception exception)
-            {
-                TansyWindowsLogger.LogException("SystemControlService.MuteForListening", exception);
-            }
-        }
-    }
-
-    public void RestoreAfterListening()
-    {
-        lock (listeningMuteLock)
-        {
-            if (!File.Exists(MutedDevicesFilePath))
-            {
-                return;
-            }
-
-            using MMDeviceEnumerator enumerator = new();
-            foreach (string deviceId in File.ReadAllLines(MutedDevicesFilePath))
-            {
-                try
-                {
-                    using MMDevice device = enumerator.GetDevice(deviceId);
-                    device.AudioEndpointVolume.Mute = false;
-                }
-                catch (Exception exception)
-                {
-                    // The device may have been unplugged.
-                    TansyWindowsLogger.LogException("SystemControlService.RestoreAfterListening", exception);
-                }
-            }
-
-            File.Delete(MutedDevicesFilePath);
-        }
-    }
-
     public SystemVolumeInfo GetCurrentVolume()
     {
         try

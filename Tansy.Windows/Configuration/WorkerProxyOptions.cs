@@ -85,9 +85,7 @@ public sealed class WorkerProxyOptions
             InteractionOptions = new AssistantInteractionOptions
             {
                 WakeWordEnabled = windowsAppSettings.WakeWordEnabled,
-                WakeWord = string.IsNullOrWhiteSpace(windowsAppSettings.WakeWord) ? "tansy" : windowsAppSettings.WakeWord.Trim().ToLowerInvariant(),
-                ContinuousConversationEnabled = windowsAppSettings.ContinuousConversationEnabled,
-                ContinuousTimeoutSeconds = windowsAppSettings.ContinuousTimeoutSeconds <= 0 ? 8 : windowsAppSettings.ContinuousTimeoutSeconds
+                WakeWord = string.IsNullOrWhiteSpace(windowsAppSettings.WakeWord) ? "tansy" : windowsAppSettings.WakeWord.Trim().ToLowerInvariant()
             }
         };
     }

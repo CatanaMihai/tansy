@@ -41,10 +41,6 @@
                     <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Word to say" Visibility="{Binding WakeWordEnabled, Converter={StaticResource VisibleWhenTrue}}">
                         <TextBox Width="160" Text="{Binding WakeWord, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Word to say"/>
                     </HeaderedContentControl>
-                    <Border Style="{StaticResource RowDivider}"/>
-                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Keep listening for follow-ups" Tag="Carry on without repeating the wake word">
-                        <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding ContinuousConversationEnabled}" AutomationProperties.Name="Keep listening for follow-ups"/>
-                    </HeaderedContentControl>
                 </StackPanel></Border>
                 <TextBlock Text="Intelligence" Style="{StaticResource GroupHeader}"/>
                 <Border Style="{StaticResource Card}"><StackPanel>

@@ -75,9 +75,11 @@ public sealed class InstalledAppCatalogService : IInstalledAppCatalogService
         await Task.Run(() =>
         {
             apps.AddRange(EnumerateKnownApps());
-            apps.AddRange(EnumerateRegistryAppPaths());
-            apps.AddRange(EnumerateStartMenuApps());
+            // The first app with a name keeps it, so the names Windows shows come before file names.
+            // Otherwise OUTLOOK.EXE, the classic Outlook, hides the new app called "Outlook".
             apps.AddRange(EnumerateAppsFolderAppsOnStaThread());
+            apps.AddRange(EnumerateStartMenuApps());
+            apps.AddRange(EnumerateRegistryAppPaths());
         }, cancellationToken);
 
         catalogCache = DeduplicateApps(apps);
@@ -87,12 +89,17 @@ public sealed class InstalledAppCatalogService : IInstalledAppCatalogService
     public async Task<IReadOnlyList<InstalledApp>> FindMatchingAppsAsync(string query, CancellationToken cancellationToken)
     {
         IReadOnlyList<InstalledApp> all = await GetAllInstalledAppsAsync(cancellationToken);
-        string normalizedQuery = query.Trim().ToLowerInvariant();
+        string[] queryWords = SplitWords(query);
 
         return all
-            .Where(app => MatchesQuery(app, normalizedQuery))
-            .OrderByDescending(app => ScoreMatch(app, normalizedQuery))
+            .Select(app => (App: app, Score: ScoreMatch(app, queryWords)))
+            .Where(match => match.Score > 0)
+            .OrderByDescending(match => match.Score)
+            // "Classic Outlook" is "Outlook (classic)", and "Visual Studio" is not "Visual Studio Code".
+            .ThenByDescending(match => SplitWords(match.App.DisplayName).Intersect(queryWords).Count())
+            .ThenBy(match => SplitWords(match.App.DisplayName).Count(word => !word.All(char.IsDigit)))
             .Take(5)
+            .Select(match => match.App)
             .ToList();
     }
 
@@ -293,85 +300,64 @@ public sealed class InstalledAppCatalogService : IInstalledAppCatalogService
         return seen.Values.ToList();
     }
 
-    private static readonly string[] GenericAppWords = ["microsoft", "app", "windows", "the", "for", "google"];
+    private static readonly string[] GenericAppWords = ["microsoft", "ms", "app", "windows", "the", "for", "google", "new"];
 
-    private static bool MatchesQuery(InstalledApp app, string normalizedQuery)
+    // 0 means it is a different app. One shared word is not enough: "FL Studio" is not
+    // "Visual Studio Code", and opening nothing is better than opening the wrong app.
+    private static int ScoreMatch(InstalledApp app, string[] queryWords)
     {
-        string name = app.DisplayName.ToLowerInvariant();
-
-        // Bidirectional substring: handles "Outlook" vs "microsoft outlook".
-        if (name.Contains(normalizedQuery) || normalizedQuery.Contains(name))
+        string[] nameWords = SplitWords(app.DisplayName);
+        string query = string.Concat(queryWords);
+        string name = string.Concat(nameWords);
+        if (query.Length == 0 || name.Length == 0)
         {
-            return true;
+            return 0;
         }
 
-        // Word overlap on a distinctive word (e.g. "outlook", "teams", "whatsapp").
-        string[] queryWords = SplitWords(normalizedQuery);
-        string[] nameWords = SplitWords(name);
-        if (queryWords.Any(queryWord =>
-                queryWord.Length >= 4
-                && !GenericAppWords.Contains(queryWord)
-                && nameWords.Any(nameWord => nameWord == queryWord || nameWord.Contains(queryWord) || queryWord.Contains(nameWord))))
-        {
-            return true;
-        }
-
-        return app.Aliases.Any(alias => alias.Contains(normalizedQuery) || normalizedQuery.Contains(alias));
-    }
-
-    private static int ScoreMatch(InstalledApp app, string normalizedQuery)
-    {
-        string name = app.DisplayName.ToLowerInvariant();
-
-        if (name == normalizedQuery)
+        // Without spaces, because "WhatsApp" may be heard as "what's app".
+        if (name == query)
         {
             return 100;
         }
 
-        if (app.Aliases.Any(alias => alias == normalizedQuery))
+        if (app.Aliases.Any(alias => string.Concat(SplitWords(alias)) == query))
         {
             return 95;
         }
 
-        // The head noun of a request is usually its last word ("microsoft OUTLOOK").
-        string[] queryWords = SplitWords(normalizedQuery);
-        string[] nameWords = SplitWords(name);
-        string? lastQueryWord = queryWords.LastOrDefault();
-        if (lastQueryWord is not null && lastQueryWord.Length >= 3 && nameWords.Contains(lastQueryWord))
+        string[] telltaleQueryWords = GetTelltaleWords(queryWords);
+        if (telltaleQueryWords.All(nameWords.Contains))
         {
             return 90;
         }
 
-        if (name.StartsWith(normalizedQuery, StringComparison.Ordinal))
+        if (query.Length >= 4 && name.Contains(query))
         {
-            return 80;
+            return name.StartsWith(query, StringComparison.Ordinal) ? 80 : 70;
         }
 
-        if (name.Contains(normalizedQuery) || normalizedQuery.Contains(name))
+        if (GetTelltaleWords(nameWords).All(queryWords.Contains))
         {
-            return 70;
+            return 60;
         }
 
-        // Distinctive (non-generic) shared word.
-        int distinctiveShared = queryWords.Count(queryWord =>
-            queryWord.Length >= 4
-            && !GenericAppWords.Contains(queryWord)
-            && nameWords.Contains(queryWord));
-        if (distinctiveShared > 0)
+        if (app.Aliases.Any(alias => SplitWords(alias).All(queryWords.Contains)))
         {
-            return 50 + (distinctiveShared * 5);
+            return 50;
         }
 
-        if (app.Aliases.Any(alias => alias.Contains(normalizedQuery)))
-        {
-            return 40;
-        }
+        // The first word is usually the name, and later ones say what kind of app it is.
+        return telltaleQueryWords[0].Length >= 4 && nameWords.Contains(telltaleQueryWords[0]) ? 40 : 0;
+    }
 
-        return 10;
+    private static string[] GetTelltaleWords(string[] words)
+    {
+        string[] telltaleWords = words.Except(GenericAppWords).ToArray();
+        return telltaleWords.Length > 0 ? telltaleWords : words;
     }
 
     private static string[] SplitWords(string value) =>
-        value.Split([' ', '-', '(', ')', '.', '_', ':'], StringSplitOptions.RemoveEmptyEntries);
+        value.ToLowerInvariant().Replace("'", "").Split([' ', '-', '(', ')', '.', '_', ':'], StringSplitOptions.RemoveEmptyEntries);
 
     private static string FindOfficeApp(string exeName)
     {

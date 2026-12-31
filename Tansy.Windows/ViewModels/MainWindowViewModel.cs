@@ -33,7 +33,6 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private string workerSettingsStatusText;
     private bool wakeWordEnabled;
     private string wakeWord;
-    private bool continuousConversationEnabled;
     private const int MaximumMessageCount = 60;
     private readonly string activeWakeWord;
     private string savedSettingsFingerprint;
@@ -119,7 +118,6 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public string WorkerSettingsStatusText { get => workerSettingsStatusText; set { workerSettingsStatusText = value; OnPropertyChanged(); } }
     public bool WakeWordEnabled { get => wakeWordEnabled; set { wakeWordEnabled = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
     public string WakeWord { get => wakeWord; set { wakeWord = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
-    public bool ContinuousConversationEnabled { get => continuousConversationEnabled; set { continuousConversationEnabled = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
 
     // Settings that differ from what is saved. They take effect after a restart.
     public bool HasUnsavedSettings => Fingerprint(CollectSettings()) != savedSettingsFingerprint;
@@ -331,7 +329,6 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         editableVoiceSpeed = initializedRuntimeConfiguration.LocalRuntimeOptions.VoiceSpeed.ToString(System.Globalization.CultureInfo.InvariantCulture);
         wakeWordEnabled = initializedRuntimeConfiguration.InteractionOptions.WakeWordEnabled;
         wakeWord = initializedRuntimeConfiguration.InteractionOptions.WakeWord;
-        continuousConversationEnabled = initializedRuntimeConfiguration.InteractionOptions.ContinuousConversationEnabled;
         workerSettingsStatusText = "";
         activeWakeWord = wakeWordEnabled ? wakeWord.Trim() : "";
 
@@ -444,10 +441,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             // A speed set by hand in the file is not in the list, so the box is empty and it is kept.
             VoiceSpeed = double.TryParse(EditableVoiceSpeed, System.Globalization.CultureInfo.InvariantCulture, out double voiceSpeed) ? voiceSpeed : savedSettings.VoiceSpeed,
             LifeTrackerApiUrl = savedSettings.LifeTrackerApiUrl,
-            ContinuousTimeoutSeconds = savedSettings.ContinuousTimeoutSeconds,
             WakeWordEnabled = WakeWordEnabled,
-            WakeWord = string.IsNullOrWhiteSpace(WakeWord) ? "tansy" : WakeWord.Trim().ToLowerInvariant(),
-            ContinuousConversationEnabled = ContinuousConversationEnabled
+            WakeWord = string.IsNullOrWhiteSpace(WakeWord) ? "tansy" : WakeWord.Trim().ToLowerInvariant()
         };
     }
 

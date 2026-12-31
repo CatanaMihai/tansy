@@ -24,7 +24,10 @@ namespace Tansy.Windows;
 public partial class App : System.Windows.Application
 {
     private readonly SingleInstance singleInstance = new();
-    private ISystemControlService? systemControlService;
+    private OtherAppsVolume? otherAppsVolume;
+    private EchoCancelledMicrophone? microphone;
+    private IWakeWordService? wakeWordService;
+    private ITranscriptionProvider? transcriptionProvider;
     private MainWindow? mainWindow;
     private TrayIconManager? trayIconManager;
     private WindowsAppSettingsStore? windowsAppSettingsStore;
@@ -76,8 +79,12 @@ public partial class App : System.Windows.Application
 
         IWindowInventoryService windowInventoryService = new WindowInventoryService();
         IInstalledAppCatalogService installedAppCatalogService = new InstalledAppCatalogService();
+        // The first look through the installed apps takes a second, which would delay the first request.
+        _ = installedAppCatalogService.GetAllInstalledAppsAsync(CancellationToken.None);
         IMediaSessionService mediaSessionService = new MediaSessionService();
-        systemControlService = new SystemControlService();
+        ISystemControlService systemControlService = new SystemControlService();
+        otherAppsVolume = new OtherAppsVolume();
+        microphone = new EchoCancelledMicrophone();
         IUiAutomationService uiAutomationService = new WindowsUiAutomationService();
         IApplicationWorkflowLibrary applicationWorkflowLibrary = new ApplicationWorkflowLibrary();
 
@@ -100,14 +107,13 @@ public partial class App : System.Windows.Application
             noteOverlayService);
 
         IChatClient chatClient;
-        ITranscriptionProvider transcriptionProvider;
         IDesktopPlanningClient desktopPlanningClient;
 
         if (runtimeConfiguration.RuntimeMode == "local")
         {
             chatClient = new LocalOllamaChatClient(localRuntimeOptions);
             speechPlaybackClient = CreateSpeechPlaybackClient(runtimeConfiguration.RuntimeMode, localRuntimeOptions, workerProxyOptions);
-            transcriptionProvider = new LocalWhisperCliTranscriptionProvider(localRuntimeOptions);
+            transcriptionProvider = new LocalWhisperTranscriptionProvider(localRuntimeOptions, microphone);
             desktopPlanningClient = new LocalOllamaDesktopPlanningClient(localRuntimeOptions);
         }
         else if (SubscriptionOptions.IsSubscriptionRuntimeMode(runtimeConfiguration.RuntimeMode))
@@ -117,7 +123,7 @@ public partial class App : System.Windows.Application
                 : new ClaudeCodeCliRunner(runtimeConfiguration.SubscriptionOptions);
             chatClient = new SubscriptionChatClient(subscriptionCliRunner);
             speechPlaybackClient = CreateSpeechPlaybackClient(runtimeConfiguration.RuntimeMode, localRuntimeOptions, workerProxyOptions);
-            transcriptionProvider = new LocalWhisperCliTranscriptionProvider(localRuntimeOptions);
+            transcriptionProvider = new LocalWhisperTranscriptionProvider(localRuntimeOptions, microphone);
             desktopPlanningClient = new SubscriptionDesktopPlanningClient(subscriptionCliRunner);
         }
         else
@@ -137,10 +143,8 @@ public partial class App : System.Windows.Application
             pageStudySkill,
             SubscriptionOptions.IsSubscriptionRuntimeMode(runtimeConfiguration.RuntimeMode));
 
-        IWakeWordService? wakeWordService = runtimeConfiguration.InteractionOptions.WakeWordEnabled
-            ? new WindowsSpeechWakeWordService(
-                runtimeConfiguration.InteractionOptions.WakeWord,
-                new WakeWordVerifier(runtimeConfiguration.LocalRuntimeOptions))
+        wakeWordService = runtimeConfiguration.InteractionOptions.WakeWordEnabled
+            ? new WakeWordService(runtimeConfiguration.InteractionOptions.WakeWord, microphone, localRuntimeOptions)
             : null;
 
         ConversationOrchestrator conversationOrchestrator = new(
@@ -154,8 +158,8 @@ public partial class App : System.Windows.Application
             permissionService,
             desktopStateService,
             desktopActionExecutor,
-            systemControlService,
             mediaSessionService,
+            otherAppsVolume,
             speechUnderstandingService,
             memoryStore,
             intentGateService,
@@ -209,7 +213,10 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        systemControlService?.RestoreAfterListening();
+        otherAppsVolume?.RestoreNow();
+        (wakeWordService as IDisposable)?.Dispose();
+        (transcriptionProvider as IDisposable)?.Dispose();
+        microphone?.Dispose();
         subscriptionCliRunner?.Dispose();
         trayIconManager?.Dispose();
         themeService?.Dispose();

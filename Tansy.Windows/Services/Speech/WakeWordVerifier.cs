@@ -1,105 +1,84 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 using Tansy.Windows.Configuration;
 using Tansy.Windows.Infrastructure;
+using Tansy.Windows.Services.Audio;
 
 namespace Tansy.Windows.Services.Speech;
 
-// A second opinion from Whisper on whether a sound really was the wake word. The Windows
-// recognizer only chooses from a short list of phrases, so singing can come out as "tansy".
-public sealed class WakeWordVerifier
+// A second opinion from Whisper on whether a sound really was the wake word. The detectors are
+// set to notice even a faint call, so they also react to other words.
+public sealed class WakeWordVerifier : IDisposable
 {
     private static readonly TimeSpan LongestCheck = TimeSpan.FromSeconds(3);
-    // Whisper normally looks at 30 seconds of sound. This is about 10, and takes under half a second.
-    // With 5 it broke down on a lone short word and wrote "T and T and T".
-    private const string AudioContextSize = "512";
+    private const double SecondsOfRoomNoiseAround = 0.3;
 
-    private readonly string whisperPath;
-    private readonly string modelPath;
+    private readonly WhisperTranscriber transcriber;
 
     public WakeWordVerifier(LocalRuntimeOptions options)
     {
-        whisperPath = options.WhisperExecutablePath;
         // The base model is quick and good enough for one word.
         string baseModelPath = Path.Combine(Path.GetDirectoryName(options.WhisperModelPath) ?? "", "ggml-base.en.bin");
-        modelPath = File.Exists(baseModelPath) ? baseModelPath : options.WhisperModelPath;
+        transcriber = new WhisperTranscriber(
+            options.WhisperExecutablePath,
+            File.Exists(baseModelPath) ? baseModelPath : options.WhisperModelPath,
+            options.WhisperLanguage);
     }
 
-    public bool IsAvailable => File.Exists(whisperPath) && File.Exists(modelPath);
+    public bool IsAvailable => transcriber.IsAvailable;
+
+    public void Prepare() => transcriber.Prepare();
 
     // What Whisper hears in the recording, or null when it could not tell.
-    public async Task<string?> TranscribeAsync(byte[] waveFile, string wakeWord)
+    public async Task<string?> TranscribeAsync(short[] samples, string wakeWord)
     {
-        string recordingPath = Path.Combine(Path.GetTempPath(), $"tansy-wake-{Guid.NewGuid():N}.wav");
         using CancellationTokenSource timeLimit = new(LongestCheck);
-        using Process whisper = new();
         try
         {
-            await File.WriteAllBytesAsync(recordingPath, waveFile, timeLimit.Token);
-            whisper.StartInfo = new ProcessStartInfo(whisperPath)
-            {
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            // One guess without retries (-bs, -bo, -nf). Retrying sometimes took 1.5 seconds.
-            // The prompt tells Whisper how the name is spelled. It would hear the name in plain noise
-            // too, so only ask about sounds the Windows recognizer already took for it.
-            foreach (string argument in (string[])["-m", modelPath, "-f", recordingPath, "-nt", "-np", "-sns", "-ac", AudioContextSize, "-bs", "1", "-bo", "1", "-nf", "-t", "8", "--prompt", $"Hey {CultureInfo.InvariantCulture.TextInfo.ToTitleCase(wakeWord)}."])
-            {
-                whisper.StartInfo.ArgumentList.Add(argument);
-            }
-
-            whisper.Start();
-            string transcript = await whisper.StandardOutput.ReadToEndAsync(timeLimit.Token);
-            await whisper.WaitForExitAsync(timeLimit.Token);
-            return whisper.ExitCode == 0 ? transcript.ReplaceLineEndings(" ").Trim() : null;
+            return await transcriber.TranscribeAsync(
+                WaveAudio.ToWaveFile(samples, SecondsOfRoomNoiseAround),
+                CreatePrompt(wakeWord),
+                timeLimit.Token);
         }
         catch (Exception exception)
         {
             TansyWindowsLogger.Log($"WakeWordVerifier: could not check: {exception.Message}");
             return null;
         }
-        finally
-        {
-            StopAndClean(whisper, recordingPath);
-        }
+    }
+
+    // Without a prompt Whisper wrote "Jovis" or "Java" for almost every second "Jarvis" in noise. A
+    // prompt with only the name makes it hear the name in other words too, so words that sound
+    // like it are offered as well where they are known.
+    private static string CreatePrompt(string wakeWord)
+    {
+        string name = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(wakeWord);
+        return wakeWord == "jarvis"
+            ? "Jarvis, Harvest, service, Travis, just this, Jarvis."
+            : $"{name}, play some music. {name}, stop. {name}?";
     }
 
     // "Tansy" also comes back as "Tanzy" or "Tanzi", so z counts as s and the last letter is free.
-    public static bool SoundsLikeWakeWord(string transcript, string wakeWord)
+    public static bool SoundsLikeWakeWord(string transcript, string wakeWord) =>
+        CreatePattern(wakeWord).IsMatch(Simplify(transcript));
+
+    // "Hey Jarvis, pause the music" becomes "pause the music". Anything said just before the wake
+    // word was not for the assistant.
+    public static string RemoveWakeWord(string transcript, string wakeWord)
     {
-        string beginning = Simplify(wakeWord.Length > 4 ? wakeWord[..^1] : wakeWord);
-        string words = " " + Simplify(transcript);
-        return words.Contains(" " + beginning, StringComparison.Ordinal);
+        const int LongestLeadIn = 40;
+        Match call = CreatePattern(wakeWord).Match(Simplify(transcript));
+        return call.Success && call.Index <= LongestLeadIn
+            ? transcript[(call.Index + call.Length)..].TrimStart(' ', ',', '.', '!', '?', '-', ';', ':')
+            : transcript;
     }
 
-    private static string Simplify(string text) =>
-        new(text.ToLowerInvariant().Replace('z', 's').Select(letter => char.IsLetterOrDigit(letter) ? letter : ' ').ToArray());
+    private static Regex CreatePattern(string wakeWord) =>
+        new($@"\b{Regex.Escape(Simplify(wakeWord.Length > 4 ? wakeWord[..^1] : wakeWord))}\w*('s\b)?");
 
-    private static void StopAndClean(Process whisper, string recordingPath)
-    {
-        try
-        {
-            if (!whisper.HasExited)
-            {
-                whisper.Kill();
-                whisper.WaitForExit(500);
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // It never started.
-        }
+    // Keeps the length, so positions still match the original.
+    private static string Simplify(string text) => text.ToLowerInvariant().Replace('z', 's');
 
-        try
-        {
-            File.Delete(recordingPath);
-        }
-        catch (IOException)
-        {
-            // The temporary folder is cleaned by Windows.
-        }
-    }
+    public void Dispose() => transcriber.Dispose();
 }

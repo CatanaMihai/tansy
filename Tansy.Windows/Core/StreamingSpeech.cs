@@ -10,7 +10,7 @@ internal sealed class StreamingSpeech(Func<IAsyncEnumerable<string>, Task> speak
     // A full stop only ends a sentence when a space follows, which keeps "0.95" together.
     private static readonly Regex SentenceEndPattern = new(@"[.!?]+[""')\]]*\s+", RegexOptions.Compiled);
 
-    private readonly Channel<string> sentences = Channel.CreateUnbounded<string>();
+    private Channel<string> sentences = Channel.CreateUnbounded<string>();
     private Task? speakingTask;
     private int spokenLength;
 
@@ -44,6 +44,21 @@ internal sealed class StreamingSpeech(Func<IAsyncEnumerable<string>, Task> speak
         {
             await speakingTask;
         }
+    }
+
+    // Finishes what is being said, so that something else can speak. The voice can only do one
+    // thing at a time and stays taken while more sentences may come.
+    public async Task PauseAsync()
+    {
+        if (speakingTask is null)
+        {
+            return;
+        }
+
+        sentences.Writer.TryComplete();
+        await speakingTask;
+        sentences = Channel.CreateUnbounded<string>();
+        speakingTask = null;
     }
 
     // Something to say while the answer is still being looked up.

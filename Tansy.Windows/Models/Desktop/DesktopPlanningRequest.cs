@@ -24,5 +24,6 @@ public sealed class DesktopPlanningRequest
     public required string Model { get; init; }
     public required string PlannerMode { get; init; }
     public string FailedAttemptSummary { get; init; } = "";
+    public bool IsConversation { get; init; }
     public string StepsSoFar { get; init; } = "";
 }

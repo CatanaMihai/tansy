@@ -19,6 +19,8 @@ public sealed class LocalRuntimeOptions
     public int? PiperSpeakerId { get; init; }
     public string KokoroFolderPath { get; init; } = DefaultKokoroFolderPath;
     public string KokoroVoiceName { get; init; } = DefaultKokoroVoiceName;
+    // Holds an openWakeWord model for the wake word, if there is one.
+    public string WakeWordModelFolderPath { get; init; } = @"C:\tools\wake-word";
     // 1 is the voice's normal pace.
     public double VoiceSpeed { get; init; } = DefaultVoiceSpeed;
 }

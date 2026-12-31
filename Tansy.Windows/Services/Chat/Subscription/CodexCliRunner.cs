@@ -1,9 +1,10 @@
-using System.Diagnostics;
-using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Tansy.Windows.Configuration;
 using Tansy.Windows.Contracts;
+using Tansy.Windows.Infrastructure;
 
 namespace Tansy.Windows.Services.Chat.Subscription;
 
@@ -13,28 +14,52 @@ public sealed class CodexCliRunner : ISubscriptionCliRunner
     private const string InstallationHelpText =
         "Codex is not installed. Run 'npm install -g @openai/codex', then 'codex login' to sign in with ChatGPT, then restart Tansy.";
 
-    // Codex only returns text here. With its tools off, instructions hidden in something
-    // on screen cannot make it run commands or read files itself.
-    private static readonly string[] DisabledCodexFeatures =
-    [
-        "shell_tool", "apps", "plugins", "browser_use", "browser_use_external",
-        "computer_use", "in_app_browser", "image_generation", "view_image"
-    ];
+    // Codex keeps a little memory for every request.
+    private const int MaximumThreadsPerServer = 200;
+    private static readonly TimeSpan MaximumPreparedThreadAge = TimeSpan.FromMinutes(30);
+
+    // A second line of defence. Anything else would be a tool that should have been off.
+    private static readonly string[] ExpectedItemTypes = ["userMessage", "agentMessage", "reasoning"];
+
+    // Web search marks its sources with these invisible characters.
+    private static readonly Regex SourceMarkerPattern = new("\uE200.*?\uE201|[\uE000-\uF8FF]", RegexOptions.Compiled | RegexOptions.Singleline);
 
     private readonly SubscriptionOptions subscriptionOptions;
+    private readonly SemaphoreSlim serverLock = new(1, 1);
+    private CodexAppServer? server;
+    private PreparedThread? preparedThread;
+    private bool isDisposed;
+
+    private sealed record PreparedThread(CodexAppServer Server, string Id, string SystemPrompt, DateTime StartedAt);
 
     public CodexCliRunner(SubscriptionOptions initializedSubscriptionOptions)
     {
         subscriptionOptions = initializedSubscriptionOptions;
     }
 
-    // `codex exec` needs its image files up front, so it cannot be started ahead of time.
     public void PrepareForNextRequest(string systemPrompt)
     {
-    }
-
-    public void Dispose()
-    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                CodexAppServer runningServer = await GetServerAsync(CancellationToken.None);
+                if (preparedThread is null)
+                {
+                    string threadId = await StartThreadAsync(runningServer, systemPrompt, canSearchWeb: false, CancellationToken.None);
+                    preparedThread = new PreparedThread(runningServer, threadId, systemPrompt, DateTime.UtcNow);
+                }
+            }
+            catch (Exception exception) when (!isDisposed)
+            {
+                // Preparing is only a speed-up. The real request reports any problem to the user.
+                TansyWindowsLogger.LogException("CodexCliRunner.PrepareForNextRequest", exception);
+            }
+            catch (Exception)
+            {
+                // Tansy is closing.
+            }
+        });
     }
 
     public async Task<string> RunAsync(
@@ -42,148 +67,184 @@ public sealed class CodexCliRunner : ISubscriptionCliRunner
         Action<string> onAccumulatedTextUpdated,
         CancellationToken cancellationToken)
     {
-        using CancellationTokenSource timeoutCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCancellationTokenSource.CancelAfter(SubscriptionCliProcess.RequestTimeout);
-        CancellationToken requestCancellationToken = timeoutCancellationTokenSource.Token;
-
-        List<string> screenshotFilePaths = [];
-        Process? codexProcess = null;
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(SubscriptionCliProcess.RequestTimeout);
         try
         {
-            foreach (byte[] imageData in subscriptionPrompt.ScreenCaptures.Select(screenCapture => screenCapture.ImageData))
-            {
-                string screenshotFilePath = Path.Combine(Path.GetTempPath(), $"tansy-screen-{Guid.NewGuid():N}.jpg");
-                screenshotFilePaths.Add(screenshotFilePath);
-                await File.WriteAllBytesAsync(screenshotFilePath, imageData, requestCancellationToken);
-            }
-
-            codexProcess = SubscriptionCliProcess.Start(
-                SubscriptionCliProcess.FindExecutable("codex", InstallationHelpText),
-                BuildArguments(screenshotFilePaths));
-            Task<string> standardErrorTask = codexProcess.StandardError.ReadToEndAsync(requestCancellationToken);
-
-            await codexProcess.StandardInput.WriteAsync(BuildPromptText(subscriptionPrompt).AsMemory(), requestCancellationToken);
-            codexProcess.StandardInput.Close();
-
-            string finalMessage = "";
-            while (await codexProcess.StandardOutput.ReadLineAsync(requestCancellationToken) is { } outputLine)
-            {
-                if (!outputLine.StartsWith('{'))
-                {
-                    continue;
-                }
-
-                using JsonDocument outputEvent = JsonDocument.Parse(outputLine);
-                JsonElement outputEventRoot = outputEvent.RootElement;
-                string? eventType = outputEventRoot.TryGetProperty("type", out JsonElement typeElement) ? typeElement.GetString() : null;
-
-                if (eventType == "item.completed"
-                    && outputEventRoot.TryGetProperty("item", out JsonElement itemElement)
-                    && itemElement.TryGetProperty("type", out JsonElement itemTypeElement)
-                    && itemTypeElement.GetString() == "agent_message"
-                    && itemElement.TryGetProperty("text", out JsonElement textElement))
-                {
-                    finalMessage = textElement.GetString() ?? "";
-                    onAccumulatedTextUpdated(finalMessage);
-                }
-                else if (eventType == "turn.failed")
-                {
-                    string errorMessage = outputEventRoot.TryGetProperty("error", out JsonElement errorElement)
-                        && errorElement.TryGetProperty("message", out JsonElement messageElement)
-                            ? messageElement.GetString() ?? ""
-                            : "";
-                    throw new InvalidOperationException($"Codex could not answer: {errorMessage}");
-                }
-                else if (eventType == "turn.completed" && finalMessage.Length > 0)
-                {
-                    return finalMessage;
-                }
-            }
-
-            string standardErrorText = (await standardErrorTask).Trim();
-            throw new InvalidOperationException($"Codex stopped without answering. {standardErrorText}");
+            CodexAppServer runningServer = await GetServerAsync(timeout.Token);
+            string threadId = TakePreparedThread(runningServer, subscriptionPrompt)
+                ?? await StartThreadAsync(runningServer, subscriptionPrompt.SystemPrompt, subscriptionPrompt.CanSearchWeb, timeout.Token);
+            return await RunTurnAsync(runningServer, threadId, subscriptionPrompt, onAccumulatedTextUpdated, timeout.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException("Codex took too long to answer.");
         }
+    }
+
+    private async Task<CodexAppServer> GetServerAsync(CancellationToken cancellationToken)
+    {
+        await serverLock.WaitAsync(cancellationToken);
+        try
+        {
+            ObjectDisposedException.ThrowIf(isDisposed, this);
+            if (server is { IsRunning: true, StartedThreadCount: < MaximumThreadsPerServer })
+            {
+                return server;
+            }
+
+            server?.Dispose();
+            server = null;
+            server = await CodexAppServer.StartAsync(SubscriptionCliProcess.FindExecutable("codex", InstallationHelpText), cancellationToken);
+            return server;
+        }
         finally
         {
-            if (codexProcess is not null)
+            serverLock.Release();
+        }
+    }
+
+    private Task<string> StartThreadAsync(CodexAppServer runningServer, string systemPrompt, bool canSearchWeb, CancellationToken cancellationToken) =>
+        runningServer.StartThreadAsync(
+            systemPrompt,
+            // Without a choice in Tansy's settings, Codex uses the model the user set there.
+            string.IsNullOrWhiteSpace(subscriptionOptions.CodexModel)
+                ? null
+                : SubscriptionCliProcess.ValidateModelName(subscriptionOptions.CodexModel.Trim()),
+            canSearchWeb,
+            cancellationToken);
+
+    private string? TakePreparedThread(CodexAppServer runningServer, SubscriptionPrompt subscriptionPrompt)
+    {
+        if (subscriptionPrompt.CanSearchWeb)
+        {
+            return null;
+        }
+
+        PreparedThread? thread = Interlocked.Exchange(ref preparedThread, null);
+        return thread is not null
+            && ReferenceEquals(thread.Server, runningServer)
+            && thread.SystemPrompt == subscriptionPrompt.SystemPrompt
+            && DateTime.UtcNow - thread.StartedAt < MaximumPreparedThreadAge
+                ? thread.Id
+                : null;
+    }
+
+    private static async Task<string> RunTurnAsync(
+        CodexAppServer runningServer,
+        string threadId,
+        SubscriptionPrompt subscriptionPrompt,
+        Action<string> onAccumulatedTextUpdated,
+        CancellationToken cancellationToken)
+    {
+        string turnId = "";
+        bool hasFinished = false;
+        try
+        {
+            JsonElement result = await runningServer.CallAsync(
+                "turn/start",
+                new JsonObject { ["threadId"] = threadId, ["effort"] = "low", ["input"] = BuildInput(subscriptionPrompt) },
+                cancellationToken);
+            turnId = result.GetProperty("turn").GetProperty("id").GetString() ?? "";
+
+            StringBuilder message = new();
+            string messageId = "";
+            await foreach (CodexAppServer.ThreadEvent threadEvent in runningServer.ReadEvents(threadId).ReadAllAsync(cancellationToken))
             {
-                SubscriptionCliProcess.KillAndDispose(codexProcess);
+                switch (threadEvent.Method)
+                {
+                    case "item/started":
+                        RequireExpectedItem(threadEvent.Parameters, subscriptionPrompt.CanSearchWeb);
+                        break;
+                    case "mcpServer/startupStatus/updated":
+                        throw new InvalidOperationException("Codex started an add-on that should be off, so Tansy did not continue.");
+                    case "item/agentMessage/delta":
+                        string itemId = threadEvent.Parameters.GetProperty("itemId").GetString() ?? "";
+                        if (itemId != messageId)
+                        {
+                            // The last message is the answer. Earlier ones are remarks on the way.
+                            messageId = itemId;
+                            message.Clear();
+                        }
+
+                        message.Append(threadEvent.Parameters.GetProperty("delta").GetString());
+                        onAccumulatedTextUpdated(message.ToString());
+                        break;
+                    case "turn/completed":
+                        hasFinished = true;
+                        JsonElement turn = threadEvent.Parameters.GetProperty("turn");
+                        if (turn.TryGetProperty("error", out JsonElement error) && error.ValueKind == JsonValueKind.Object)
+                        {
+                            throw new InvalidOperationException($"Codex could not answer: {CodexAppServer.ReadMessage(error)}");
+                        }
+
+                        return message.Length > 0
+                            ? SourceMarkerPattern.Replace(message.ToString(), "")
+                            : throw new InvalidOperationException("Codex stopped without answering.");
+                }
             }
 
-            foreach (string screenshotFilePath in screenshotFilePaths)
-            {
-                TryDeleteFile(screenshotFilePath);
-            }
+            throw new InvalidOperationException("Codex stopped without answering.");
+        }
+        finally
+        {
+            _ = EndTurnAsync(runningServer, threadId, hasFinished ? "" : turnId);
         }
     }
 
-    private List<string> BuildArguments(IReadOnlyList<string> screenshotFilePaths)
+    private static void RequireExpectedItem(JsonElement parameters, bool canSearchWeb)
     {
-        List<string> arguments =
-        [
-            "exec",
-            "--json",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "--ignore-user-config",
-            "--ignore-rules",
-            "--sandbox", "read-only",
-            "-c", "model_reasoning_effort=low",
-            "-c", "web_search=disabled"
-        ];
-
-        foreach (string disabledCodexFeature in DisabledCodexFeatures)
+        string itemType = parameters.GetProperty("item").GetProperty("type").GetString() ?? "";
+        if (!ExpectedItemTypes.Contains(itemType) && !(canSearchWeb && itemType == "webSearch"))
         {
-            arguments.Add("-c");
-            arguments.Add($"features.{disabledCodexFeature}=false");
+            throw new InvalidOperationException($"Codex tried to use '{itemType}', which should be off, so Tansy did not continue.");
         }
-
-        if (!string.IsNullOrWhiteSpace(subscriptionOptions.CodexModel))
-        {
-            arguments.Add("--model");
-            arguments.Add(SubscriptionCliProcess.ValidateModelName(subscriptionOptions.CodexModel.Trim()));
-        }
-
-        foreach (string screenshotFilePath in screenshotFilePaths)
-        {
-            arguments.Add($"--image={screenshotFilePath}");
-        }
-
-        // Read the prompt from standard input.
-        arguments.Add("-");
-        return arguments;
     }
 
-    // `codex exec` has no system prompt option and attaches images separately from the text,
-    // so the instructions come first and each screenshot is matched to its label by order.
-    private static string BuildPromptText(SubscriptionPrompt subscriptionPrompt)
-    {
-        StringBuilder promptTextBuilder = new();
-        promptTextBuilder.AppendLine(subscriptionPrompt.SystemPrompt);
-        promptTextBuilder.AppendLine();
-        for (int screenIndex = 0; screenIndex < subscriptionPrompt.ScreenCaptures.Count; screenIndex += 1)
-        {
-            promptTextBuilder.AppendLine($"attached image {screenIndex + 1}: {subscriptionPrompt.ScreenCaptures[screenIndex].Label}");
-        }
-
-        promptTextBuilder.AppendLine();
-        promptTextBuilder.AppendLine(subscriptionPrompt.UserText);
-        return promptTextBuilder.ToString();
-    }
-
-    private static void TryDeleteFile(string filePath)
+    private static async Task EndTurnAsync(CodexAppServer runningServer, string threadId, string unfinishedTurnId)
     {
         try
         {
-            File.Delete(filePath);
+            if (unfinishedTurnId.Length > 0)
+            {
+                using CancellationTokenSource timeLimit = new(TimeSpan.FromSeconds(5));
+                await runningServer.CallAsync(
+                    "turn/interrupt",
+                    new JsonObject { ["threadId"] = threadId, ["turnId"] = unfinishedTurnId },
+                    timeLimit.Token);
+            }
+
+            await runningServer.ForgetThreadAsync(threadId);
         }
-        catch
+        catch (Exception exception)
         {
-            // Best effort: the file is in the temp folder.
+            TansyWindowsLogger.Log($"CodexCliRunner: could not end a request cleanly: {exception.Message}");
         }
+    }
+
+    // Each screenshot follows its label.
+    private static JsonArray BuildInput(SubscriptionPrompt subscriptionPrompt)
+    {
+        JsonArray input = [];
+        foreach (Models.CompanionScreenCapture screenCapture in subscriptionPrompt.ScreenCaptures)
+        {
+            input.Add(CreateText($"image: {screenCapture.Label}"));
+            input.Add(new JsonObject
+            {
+                ["type"] = "image",
+                ["url"] = $"data:image/jpeg;base64,{Convert.ToBase64String(screenCapture.ImageData)}"
+            });
+        }
+
+        input.Add(CreateText(subscriptionPrompt.UserText));
+        return input;
+    }
+
+    private static JsonObject CreateText(string text) => new() { ["type"] = "text", ["text"] = text, ["text_elements"] = new JsonArray() };
+
+    public void Dispose()
+    {
+        isDisposed = true;
+        server?.Dispose();
     }
 }

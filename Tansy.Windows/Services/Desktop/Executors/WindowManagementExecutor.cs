@@ -28,9 +28,7 @@ public sealed class WindowManagementExecutor
             return Fail(action, "i'm not sure which app you want me to open.");
         }
 
-        // Search the FULL installed-app catalog (not just the pre-filtered
-        // observation list) so any installed app can be resolved.
-        InstalledApp? installedApp = await ResolveAppAsync(appName, observation, cancellationToken);
+        InstalledApp? installedApp = await ResolveAppAsync(appName, cancellationToken);
 
         // If it's already open, just focus it.
         if (installedApp is not null)
@@ -84,19 +82,8 @@ public sealed class WindowManagementExecutor
         return Fail(action, $"i couldn't launch {displayName} — it may not be installed.");
     }
 
-    private async Task<InstalledApp?> ResolveAppAsync(
-        string appName,
-        DesktopObservation observation,
-        CancellationToken cancellationToken)
+    private async Task<InstalledApp?> ResolveAppAsync(string appName, CancellationToken cancellationToken)
     {
-        // 1) Try the pre-matched observation list (fast path).
-        InstalledApp? match = observation.InstalledAppMatches.FirstOrDefault(a => MatchesAppName(a, appName));
-        if (match is not null)
-        {
-            return match;
-        }
-
-        // 2) Fall back to a full fuzzy search of every installed app.
         try
         {
             IReadOnlyList<InstalledApp> matches = await installedAppCatalogService.FindMatchingAppsAsync(appName, cancellationToken);
@@ -250,19 +237,29 @@ public sealed class WindowManagementExecutor
     {
         string executableName = Path.GetFileNameWithoutExtension(app.ExecutablePath);
         return openWindows.FirstOrDefault(window => window.ProcessName.Equals(executableName, StringComparison.OrdinalIgnoreCase))
-            ?? WindowFinder.FindAll(app.DisplayName, openWindows).FirstOrDefault();
+            ?? WindowFinder.FindAll(app.DisplayName, openWindows.Where(window => CanBelongTo(app, window)).ToList()).FirstOrDefault();
     }
 
-    private static bool MatchesAppName(InstalledApp app, string query)
+    // Tells apps with the same name apart, such as the new and the classic Outlook: one comes from
+    // the Microsoft Store and the other does not.
+    private static bool CanBelongTo(InstalledApp app, WindowInfo window)
     {
-        if (string.IsNullOrWhiteSpace(query))
+        const string AppsFolder = @"shell:AppsFolder\";
+        string windowsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (!app.ExecutablePath.StartsWith(AppsFolder, StringComparison.OrdinalIgnoreCase)
+            || window.ExecutablePath.Length == 0
+            // Windows shows some Store apps through a program of its own.
+            || window.ExecutablePath.StartsWith(windowsFolder, StringComparison.OrdinalIgnoreCase))
         {
-            return false;
+            return true;
         }
 
-        string q = query.Trim().ToLowerInvariant();
-        return app.DisplayName.ToLowerInvariant().Contains(q)
-            || app.Aliases.Any(a => a.Contains(q) || q.Contains(a));
+        // Store apps have an id like "Microsoft.OutlookForWindows_8wekyb3d8bbwe!App".
+        string appId = app.ExecutablePath[AppsFolder.Length..];
+        bool isStoreApp = appId.Contains('!') && appId.Contains('_');
+        return isStoreApp
+            ? window.ExecutablePath.Contains($@"\WindowsApps\{appId[..appId.IndexOf('_')]}_", StringComparison.OrdinalIgnoreCase)
+            : !window.ExecutablePath.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase);
     }
 
     private static DesktopExecutionResult Success(string message) =>

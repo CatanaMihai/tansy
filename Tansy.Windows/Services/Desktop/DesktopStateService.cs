@@ -46,20 +46,22 @@ public sealed class DesktopStateService : IDesktopStateService
         Task<SystemVolumeInfo> volumeTask = Task.Run(systemControlService.GetCurrentVolume, cancellationToken);
         Task<IReadOnlyList<BrowserInfo>> browsersTask = Task.Run<IReadOnlyList<BrowserInfo>>(BuildBrowserCandidates, cancellationToken);
 
-        await Task.WhenAll(installedAppMatchesTask, mediaSessionsTask, volumeTask, browsersTask);
-
-        WindowUiSummary? activeWindowUiSummary = foregroundWindow is null
-            ? null
-            : await CaptureQuicklyAsync(() => uiAutomationService.CaptureWindowSummary(foregroundWindow), cancellationToken);
+        // Slow pages can use up the time limit of each of these, so none waits for another.
+        Task<WindowUiSummary?> activeWindowUiSummaryTask = foregroundWindow is null
+            ? Task.FromResult<WindowUiSummary?>(null)
+            : CaptureQuicklyAsync(() => uiAutomationService.CaptureWindowSummary(foregroundWindow), cancellationToken);
+        Task<BrowserPageSnapshot?> browserPageTask = foregroundWindow is not null && IsBrowserProcess(foregroundWindow.ProcessName)
+            ? CaptureQuicklyAsync(() => uiAutomationService.CaptureBrowserPageSnapshot(foregroundWindow), cancellationToken)
+            : Task.FromResult<BrowserPageSnapshot?>(null);
 
         WindowInfo? targetWindow = ResolveTargetWindow(openWindows, foregroundWindow, likelyMentionedApps, taskMemory);
-        WindowUiSummary? targetWindowUiSummary = targetWindow is null || targetWindow.Handle == foregroundWindow?.Handle
-            ? activeWindowUiSummary
-            : await CaptureQuicklyAsync(() => uiAutomationService.CaptureWindowSummary(targetWindow), cancellationToken);
+        Task<WindowUiSummary?> targetWindowUiSummaryTask = targetWindow is null || targetWindow.Handle == foregroundWindow?.Handle
+            ? activeWindowUiSummaryTask
+            : CaptureQuicklyAsync(() => uiAutomationService.CaptureWindowSummary(targetWindow), cancellationToken);
 
-        BrowserPageSnapshot? browserPage = foregroundWindow is not null && IsBrowserProcess(foregroundWindow.ProcessName)
-            ? await CaptureQuicklyAsync(() => uiAutomationService.CaptureBrowserPageSnapshot(foregroundWindow), cancellationToken)
-            : null;
+        await Task.WhenAll(installedAppMatchesTask, mediaSessionsTask, volumeTask, browsersTask, activeWindowUiSummaryTask, targetWindowUiSummaryTask, browserPageTask);
+        WindowUiSummary? activeWindowUiSummary = activeWindowUiSummaryTask.Result;
+        WindowUiSummary? targetWindowUiSummary = targetWindowUiSummaryTask.Result;
 
         return new DesktopObservation
         {
@@ -78,7 +80,7 @@ public sealed class DesktopStateService : IDesktopStateService
             KnownWorkflowStates = targetWindowUiSummary?.KnownWorkflowStates
                 ?? activeWindowUiSummary?.KnownWorkflowStates
                 ?? [],
-            BrowserPage = browserPage,
+            BrowserPage = browserPageTask.Result,
             InstalledMusicApps = await FindInstalledMusicAppsAsync(cancellationToken)
         };
     }

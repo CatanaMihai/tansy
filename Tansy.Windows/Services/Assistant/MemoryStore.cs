@@ -34,8 +34,10 @@ public sealed class MemoryStore : IMemoryStore
             AssistantMemorySnapshot? snapshot = JsonSerializer.Deserialize<AssistantMemorySnapshot>(json, JsonSerializerOptions);
             return snapshot ?? new AssistantMemorySnapshot();
         }
-        catch
+        catch (JsonException)
         {
+            // The next save would replace it for good.
+            File.Copy(memoryFilePath, memoryFilePath + ".damaged", overwrite: true);
             return new AssistantMemorySnapshot();
         }
     }
@@ -44,7 +46,10 @@ public sealed class MemoryStore : IMemoryStore
     {
         Directory.CreateDirectory(Path.GetDirectoryName(memoryFilePath)!);
         string json = JsonSerializer.Serialize(assistantMemorySnapshot, JsonSerializerOptions);
-        File.WriteAllText(memoryFilePath, json);
+        // Closing Tansy halfway through writing would otherwise lose everything it remembers.
+        string newFilePath = memoryFilePath + ".new";
+        File.WriteAllText(newFilePath, json);
+        File.Move(newFilePath, memoryFilePath, overwrite: true);
     }
 
     public void ClearCurrentTask()

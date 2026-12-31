@@ -1,13 +1,13 @@
-using System.IO;
+using Tansy.Windows.Contracts;
 using Tansy.Windows.Infrastructure;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 namespace Tansy.Windows.Services.Audio;
 
-// The microphone with the computer's own sound removed, as an endless 16 kHz mono stream that
-// the Windows speech recognizer can listen to.
-public sealed class EchoCancelledMicrophoneStream : Stream
+// The microphone with the computer's own sound removed. The wake word and the recording of a
+// request share it, so a request can begin before the wake word was confirmed.
+public sealed class EchoCancelledMicrophone : IMicrophone, IDisposable
 {
     private const int SampleRate = EchoCanceller.SampleRate;
     private const int HopSize = EchoCanceller.HopSize;
@@ -15,16 +15,16 @@ public sealed class EchoCancelledMicrophoneStream : Stream
     // Speaker audio may arrive slightly after the microphone audio it belongs to.
     private const int ProcessingLagSamples = SampleRate / 20;
     private const int MaximumClockDifferenceSamples = SampleRate / 10;
-    private const int MaximumUnreadSamples = SampleRate * 5;
+    private const int CleanHistorySampleCount = SampleRate * 12;
 
     private readonly object audioLock = new();
     private readonly EchoCanceller echoCanceller = new();
     private readonly short[] microphoneHistory = new short[HistorySampleCount];
     private readonly short[] referenceHistory = new short[HistorySampleCount];
-    // One entry per hop, by position in the output stream.
-    private readonly double[] microphoneEnergy = new double[SampleRate * 10 / HopSize];
-    private readonly double[] cleanEnergy = new double[SampleRate * 10 / HopSize];
-    private readonly Queue<byte> unreadBytes = new();
+    private readonly short[] cleanHistory = new short[CleanHistorySampleCount];
+    // One entry per hop, by position in the clean sound.
+    private readonly double[] microphoneEnergy = new double[CleanHistorySampleCount / HopSize];
+    private readonly double[] cleanEnergy = new double[CleanHistorySampleCount / HopSize];
 
     private WaveInEvent? microphoneCapture;
     private WasapiLoopbackCapture? speakerCapture;
@@ -35,26 +35,73 @@ public sealed class EchoCancelledMicrophoneStream : Stream
     private long receivedReferenceSamples;
     private double resamplingPosition;
     private long outputHopCount;
-    private bool isStopped;
+    private int userCount;
 
-    // While paused the stream carries silence, so the recognizer has nothing to react to.
-    public bool IsPaused { get; set; }
+    public event Action<short[]>? AudioAvailable;
 
-    public void Start()
+    public long Position
     {
-        StartMicrophone();
+        get
+        {
+            lock (audioLock)
+            {
+                return outputHopCount * HopSize;
+            }
+        }
+    }
+
+    public void Open()
+    {
+        if (Interlocked.Increment(ref userCount) > 1)
+        {
+            return;
+        }
+
+        try
+        {
+            StartMicrophone();
+        }
+        catch
+        {
+            Interlocked.Decrement(ref userCount);
+            throw;
+        }
+
         CheckDevices();
         deviceCheckTimer = new System.Threading.Timer(_ => CheckDevices(), null, 3000, 3000);
     }
 
-    // How much of the sound in this part of the stream came from the room and not the speakers,
-    // from 0 to 1.
-    public double GetRoomSoundShare(TimeSpan start, TimeSpan duration)
+    public void Close()
+    {
+        if (Interlocked.Decrement(ref userCount) == 0)
+        {
+            StopCapture();
+        }
+    }
+
+    public short[] GetAudio(long start, long end)
     {
         lock (audioLock)
         {
-            long firstHop = (long)(start.TotalSeconds * SampleRate / HopSize);
-            long lastHop = Math.Min(outputHopCount, firstHop + (long)(duration.TotalSeconds * SampleRate / HopSize) + 1);
+            long newest = outputHopCount * HopSize;
+            end = Math.Min(end, newest);
+            start = Math.Max(start, Math.Max(0, newest - CleanHistorySampleCount));
+            short[] audio = new short[Math.Max(0, end - start)];
+            for (int index = 0; index < audio.Length; index += 1)
+            {
+                audio[index] = cleanHistory[(start + index) % CleanHistorySampleCount];
+            }
+
+            return audio;
+        }
+    }
+
+    public double GetRoomSoundShare(long start, long end)
+    {
+        lock (audioLock)
+        {
+            long firstHop = start / HopSize;
+            long lastHop = Math.Min(outputHopCount, end / HopSize + 1);
             if (firstHop < 0 || lastHop <= firstHop || outputHopCount - firstHop > cleanEnergy.Length)
             {
                 return 1;
@@ -85,7 +132,7 @@ public sealed class EchoCancelledMicrophoneStream : Stream
         {
             if (eventArgs.Exception is not null)
             {
-                TansyWindowsLogger.LogException("EchoCancelledMicrophoneStream.Microphone", eventArgs.Exception);
+                TansyWindowsLogger.LogException("EchoCancelledMicrophone.Microphone", eventArgs.Exception);
             }
 
             lock (audioLock)
@@ -106,7 +153,7 @@ public sealed class EchoCancelledMicrophoneStream : Stream
     {
         try
         {
-            if (isStopped)
+            if (Volatile.Read(ref userCount) <= 0)
             {
                 return;
             }
@@ -143,11 +190,11 @@ public sealed class EchoCancelledMicrophoneStream : Stream
             capture.StartRecording();
             speakerCapture = capture;
             speakerDeviceId = speaker.ID;
-            TansyWindowsLogger.Log($"EchoCancelledMicrophoneStream: removing the sound of '{speaker.FriendlyName}' from the microphone.");
+            TansyWindowsLogger.Log($"EchoCancelledMicrophone: removing the sound of '{speaker.FriendlyName}' from the microphone.");
         }
         catch (Exception exception)
         {
-            TansyWindowsLogger.LogException("EchoCancelledMicrophoneStream.CheckDevices", exception);
+            TansyWindowsLogger.LogException("EchoCancelledMicrophone.CheckDevices", exception);
         }
     }
 
@@ -199,6 +246,7 @@ public sealed class EchoCancelledMicrophoneStream : Stream
         Span<short> microphoneHop = stackalloc short[HopSize];
         Span<short> referenceHop = stackalloc short[HopSize];
         Span<short> cleanHop = stackalloc short[HopSize];
+        short[] newAudio;
         lock (audioLock)
         {
             for (int index = 0; index + 1 < e.BytesRecorded; index += 2)
@@ -207,6 +255,7 @@ public sealed class EchoCancelledMicrophoneStream : Stream
                 receivedMicrophoneSamples += 1;
             }
 
+            long firstNewSample = outputHopCount * HopSize;
             while (receivedMicrophoneSamples - processedSamples >= HopSize + ProcessingLagSamples)
             {
                 for (int index = 0; index < HopSize; index += 1)
@@ -219,64 +268,33 @@ public sealed class EchoCancelledMicrophoneStream : Stream
 
                 processedSamples += HopSize;
                 cleanHop.Clear();
-                if (!IsPaused)
-                {
-                    // Skipped while paused, because the speakers are muted then and the canceller
-                    // would forget what they sound like.
-                    echoCanceller.Process(microphoneHop, referenceHop, cleanHop);
-                }
-
+                echoCanceller.Process(microphoneHop, referenceHop, cleanHop);
                 AppendOutput(microphoneHop, cleanHop);
             }
 
-            Monitor.PulseAll(audioLock);
+            newAudio = GetAudio(firstNewSample, outputHopCount * HopSize);
+        }
+
+        if (newAudio.Length > 0)
+        {
+            AudioAvailable?.Invoke(newAudio);
         }
     }
 
     private void AppendOutput(ReadOnlySpan<short> microphoneHop, ReadOnlySpan<short> cleanHop)
     {
-        if (unreadBytes.Count > MaximumUnreadSamples * sizeof(short))
-        {
-            return;
-        }
-
         double microphoneTotal = 0;
         double cleanTotal = 0;
         for (int index = 0; index < HopSize; index += 1)
         {
             microphoneTotal += (double)microphoneHop[index] * microphoneHop[index];
             cleanTotal += (double)cleanHop[index] * cleanHop[index];
-            unreadBytes.Enqueue((byte)(cleanHop[index] & 0xFF));
-            unreadBytes.Enqueue((byte)(cleanHop[index] >> 8));
+            cleanHistory[(outputHopCount * HopSize + index) % CleanHistorySampleCount] = cleanHop[index];
         }
 
         microphoneEnergy[outputHopCount % microphoneEnergy.Length] = microphoneTotal;
         cleanEnergy[outputHopCount % cleanEnergy.Length] = cleanTotal;
         outputHopCount += 1;
-    }
-
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        lock (audioLock)
-        {
-            // The recognizer treats a short read as the end of the recording.
-            while (unreadBytes.Count < count && !isStopped)
-            {
-                Monitor.Wait(audioLock, 500);
-            }
-
-            if (isStopped)
-            {
-                return 0;
-            }
-
-            for (int index = 0; index < count; index += 1)
-            {
-                buffer[offset + index] = unreadBytes.Dequeue();
-            }
-
-            return count;
-        }
     }
 
     private void StopSpeakerCapture()
@@ -286,31 +304,19 @@ public sealed class EchoCancelledMicrophoneStream : Stream
         capture?.Dispose();
     }
 
-    protected override void Dispose(bool disposing)
+    private void StopCapture()
     {
-        if (disposing && !isStopped)
-        {
-            lock (audioLock)
-            {
-                isStopped = true;
-                Monitor.PulseAll(audioLock);
-            }
-
-            deviceCheckTimer?.Dispose();
-            microphoneCapture?.Dispose();
-            StopSpeakerCapture();
-        }
-
-        base.Dispose(disposing);
+        deviceCheckTimer?.Dispose();
+        deviceCheckTimer = null;
+        WaveInEvent? capture = microphoneCapture;
+        microphoneCapture = null;
+        capture?.Dispose();
+        StopSpeakerCapture();
     }
 
-    public override bool CanRead => true;
-    public override bool CanSeek => false;
-    public override bool CanWrite => false;
-    public override long Length => -1;
-    public override long Position { get => 0; set { } }
-    public override long Seek(long offset, SeekOrigin origin) => 0;
-    public override void Flush() { }
-    public override void SetLength(long value) { }
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public void Dispose()
+    {
+        userCount = 0;
+        StopCapture();
+    }
 }

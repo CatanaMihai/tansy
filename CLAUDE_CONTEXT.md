@@ -37,8 +37,12 @@ Tansy should behave like a real desktop assistant on Windows:
 ### AI + speech
 
 - Default: the user's Claude or ChatGPT subscription through the installed CLI (`Services/Chat/Subscription/`), with local Whisper and Kokoro (`Services/Audio/kokoro_speak.py`), backed up by Piper
-- The Windows recognizer only notices that something like "tansy" may have been said. Whisper decides (`Services/Speech/WakeWordVerifier.cs`) before any media is paused: songs often score high as "tansy", and a real call over music often comes back as "stop tansy". Do not filter by the recognizer's phrase or score alone.
-- The wake word listens to the microphone with the speakers' sound subtracted (`Services/Audio/EchoCanceller.cs`, `EchoCancelledMicrophoneStream.cs`). While a request is recorded, playing media is paused and all outputs are muted
+- Wake word: `WakeWordService` runs `OpenWakeWordDetector` (only when a trained model for the word is installed) and `WindowsSpeechWakeWordDetector`. They only notice that something may have been said, and Whisper decides (`WakeWordVerifier.cs`). Do not filter by their scores alone, and keep the model on one thread, or Whisper becomes four times slower
+- `WhisperTranscriber` keeps `whisper-server` running for each model and falls back to `whisper-cli`
+- Codex requests go through one running `codex app-server` (`CodexAppServer.cs`). It must switch off every add-on in the user's Codex settings by name, and stops if one starts anyway
+- The wake word listens to the microphone with the speakers' sound subtracted (`Services/Audio/EchoCanceller.cs`, `EchoCancelledMicrophone.cs`). The recording of a request shares that microphone, so it includes what was said while the wake word was being checked. Other apps are turned down meanwhile (`OtherAppsVolume.cs`), never paused or muted
+- One request per call, unless Tansy asked something or conversation mode is on (`SpokenCommand.cs`). The wake word stays active while Tansy thinks and talks, and interrupts it
+- Questions are answered out loud, with `lookUp` for anything that changes. Only an explicit request opens a browser
 - Windows and keys: find windows with `WindowFinder`, bring them forward with `WindowActivator.BringToFront`, press keys with `KeyboardInput` (all in `Services/Desktop/`). Windows may refuse to bring a window forward, so never send keys unless `BringToFront` or `IsInFront` returned true: a file name once ended up in a chat and was sent. The planner gets a window list with ids and returns one as `windowHandleHint`
 - Subscription modes act in steps: `lookAgain` in a reply makes `ContinueTaskAsync` take a new screenshot and carry on, up to seven looks
 - Subscription modes have their own prompt, reading context (selected text, page text, window close-up) and streamed speech; see `AGENTS.md`

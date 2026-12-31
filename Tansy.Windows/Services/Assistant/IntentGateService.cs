@@ -178,7 +178,7 @@ public sealed class IntentGateService : IIntentGateService
         string commandText = Regex.Replace(normalizedTranscript.Trim(' ', '.', '!', '?').ToLowerInvariant(), @"^((just|please|okay|ok|now|and|can you|could you|play|skip to|go to)\s+)*(the\s+)?|\s+(please|now)$", "");
         (DesktopAction Action, string SpokenResponse)? command = commandText switch
         {
-            "pause" or "pause music" or "pause the music" or "stop the music" when isMusicPlaying =>
+            "pause" or "pause music" or "pause the music" or "stop the music" or "stop" when isMusicPlaying =>
                 (new DesktopAction { ActionType = DesktopActionType.media_play_pause, Target = mediaTarget }, "Paused."),
             "resume" or "resume music" or "resume the music" when hasMusic && !isMusicPlaying =>
                 (new DesktopAction { ActionType = DesktopActionType.media_play_pause, Target = mediaTarget }, "Playing again."),

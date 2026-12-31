@@ -14,6 +14,7 @@ namespace Tansy.Windows.Services.Desktop.Executors;
 public sealed class BrowserNavigationExecutor
 {
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly TimeSpan LongestWaitForPage = TimeSpan.FromSeconds(4);
     private readonly IWindowInventoryService windowInventoryService;
 
     public BrowserNavigationExecutor(IWindowInventoryService windowInventoryService)
@@ -181,54 +182,38 @@ public sealed class BrowserNavigationExecutor
         }
     }
 
-    private static DesktopExecutionResult LaunchUrl(string url, DesktopAction action, DesktopObservation observation)
+    // Hands the address to the browser itself, which opens it in a new tab. Typing it into the
+    // address bar replaced the page in use, and nothing showed when it had not worked.
+    private DesktopExecutionResult LaunchUrl(string url, DesktopAction action, DesktopObservation observation)
     {
-        BrowserInfo? preferredBrowser = GetPreferredBrowser(action, observation, out bool wasExplicitlyNamed);
-
+        BrowserInfo? browser = GetPreferredBrowser(action, observation);
         try
         {
-            // When the user explicitly named a browser (e.g. "open youtube in edge"),
-            // launch THAT browser's executable with the URL — opening a new tab in
-            // the running instance — rather than hijacking whatever browser window
-            // happens to be in the foreground (which previously opened it in Brave).
-            if (wasExplicitlyNamed && preferredBrowser is not null && !string.IsNullOrWhiteSpace(preferredBrowser.ExecutablePath))
+            if (browser is null)
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = preferredBrowser.ExecutablePath,
-                    Arguments = url,
-                    UseShellExecute = true
-                });
-                TansyWindowsLogger.Log($"BrowserNavigationExecutor: opened {url} in explicitly-named {preferredBrowser.Name}.");
-                return Success($"opened {url} in {preferredBrowser.Name.ToLowerInvariant()}.");
+                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+                TansyWindowsLogger.Log($"BrowserNavigationExecutor: opened {url} in the default browser.");
+                return Success($"opened {url} in your default browser.");
             }
 
-            WindowInfo? preferredBrowserWindow = ResolveRunningBrowserWindow(preferredBrowser, observation);
-            if (preferredBrowserWindow is not null && TryNavigateExistingBrowserWindow(preferredBrowserWindow, url))
-            {
-                TansyWindowsLogger.Log($"BrowserNavigationExecutor: navigated existing browser window to {url}.");
-                return Success($"navigated {preferredBrowserWindow.ProcessName.ToLowerInvariant()} to {url}.");
-            }
+            string processName = Path.GetFileNameWithoutExtension(browser.ExecutablePath);
+            Dictionary<IntPtr, string> titlesBefore = FindWindows(processName).ToDictionary(window => window.Handle, window => window.Title);
+            ProcessStartInfo startInfo = new() { FileName = browser.ExecutablePath, UseShellExecute = false };
+            startInfo.ArgumentList.Add(url);
+            Process.Start(startInfo);
 
-            if (preferredBrowser is not null)
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = preferredBrowser.ExecutablePath,
-                    Arguments = url,
-                    UseShellExecute = true
-                });
-                TansyWindowsLogger.Log($"BrowserNavigationExecutor: opened {url} in {preferredBrowser.Name}.");
-                return Success($"opened {url} in {preferredBrowser.Name.ToLowerInvariant()}.");
-            }
-
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = url,
-                UseShellExecute = true
-            });
-            TansyWindowsLogger.Log($"BrowserNavigationExecutor: opened {url} in default browser.");
-            return Success($"opened {url} in your default browser.");
+            // The window with the new tab changes its title.
+            WindowInfo? windowWithPage = null;
+            WindowActivator.WaitUntil(
+                () => (windowWithPage = FindWindows(processName).FirstOrDefault(window =>
+                    !titlesBefore.TryGetValue(window.Handle, out string? titleBefore) || titleBefore != window.Title)) is not null,
+                LongestWaitForPage);
+            WindowInfo? browserWindow = windowWithPage ?? FindWindows(processName).FirstOrDefault();
+            bool isInFront = browserWindow is not null && WindowActivator.BringToFront(browserWindow.Handle);
+            TansyWindowsLogger.Log($"BrowserNavigationExecutor: opened {url} in {browser.Name}, new page seen = {windowWithPage is not null}, in front = {isInFront}.");
+            return isInFront
+                ? Success($"opened {url} in {browser.Name}.")
+                : Fail(action, $"i opened {url} in {browser.Name}, but couldn't bring it to the front.");
         }
         catch (Exception ex)
         {
@@ -237,12 +222,17 @@ public sealed class BrowserNavigationExecutor
         }
     }
 
+    private IReadOnlyList<WindowInfo> FindWindows(string processName) =>
+        windowInventoryService.GetOpenWindows()
+            .Where(window => window.ProcessName.Equals(processName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
     private static WindowInfo? ResolveBrowserWindow(DesktopAction action, DesktopObservation observation) =>
         WindowFinder.FindExact(action.Target, observation)
             ?? (LooksLikeBrowserName(action.Target?.AppName ?? "")
                 ? WindowFinder.FindAll(action.Target!.AppName!, observation.OpenWindows).FirstOrDefault()
                 : null)
-            ?? ResolveRunningBrowserWindow(GetPreferredBrowser(action, observation, out _), observation);
+            ?? ResolveRunningBrowserWindow(GetPreferredBrowser(action, observation), observation);
 
     private static WindowInfo? ResolveRunningBrowserWindow(BrowserInfo? preferredBrowser, DesktopObservation observation)
     {
@@ -271,51 +261,6 @@ public sealed class BrowserNavigationExecutor
                 windowInfo.ProcessName.Contains(
                     Path.GetFileNameWithoutExtension(browser.ExecutablePath),
                     StringComparison.OrdinalIgnoreCase)));
-    }
-
-    private static bool TryNavigateExistingBrowserWindow(WindowInfo targetWindow, string url)
-    {
-        try
-        {
-            // Every key goes to whichever window is in front, so check again before each one.
-            if (!WindowActivator.BringToFront(targetWindow.Handle) || !KeyboardInput.TryPress("ctrl", "l"))
-            {
-                return false;
-            }
-
-            Thread.Sleep(120);
-
-            string? previousClipboardText = null;
-            System.Windows.Application.Current.Dispatcher.Invoke(() =>
-            {
-                if (System.Windows.Clipboard.ContainsText())
-                {
-                    previousClipboardText = System.Windows.Clipboard.GetText();
-                }
-
-                System.Windows.Clipboard.SetText(url);
-            });
-
-            bool wasSent = WindowActivator.IsInFront(targetWindow.Handle) && KeyboardInput.TryPress("ctrl", "v");
-            Thread.Sleep(120);
-            wasSent = wasSent && WindowActivator.IsInFront(targetWindow.Handle) && KeyboardInput.TryPress("enter");
-            Thread.Sleep(120);
-
-            if (previousClipboardText is not null)
-            {
-                System.Windows.Application.Current.Dispatcher.Invoke(() =>
-                {
-                    System.Windows.Clipboard.SetText(previousClipboardText);
-                });
-            }
-
-            return wasSent;
-        }
-        catch (Exception exception)
-        {
-            TansyWindowsLogger.LogException("BrowserNavigationExecutor.TryNavigateExistingBrowserWindow", exception);
-            return false;
-        }
     }
 
     private static bool TryClickVisibleCoordinates(DesktopAction action, DesktopObservation observation, out int clickX, out int clickY)
@@ -388,9 +333,8 @@ public sealed class BrowserNavigationExecutor
         return Math.Clamp(physicalPixel, 0, Math.Max(0, physicalPixelLength - 1));
     }
 
-    private static BrowserInfo? GetPreferredBrowser(DesktopAction action, DesktopObservation observation, out bool wasExplicitlyNamed)
+    private static BrowserInfo? GetPreferredBrowser(DesktopAction action, DesktopObservation observation)
     {
-        wasExplicitlyNamed = false;
         string? targetAppName = action.Target?.AppName;
 
         if (!string.IsNullOrWhiteSpace(targetAppName) && LooksLikeBrowserName(targetAppName))
@@ -407,7 +351,6 @@ public sealed class BrowserNavigationExecutor
 
             if (named is not null)
             {
-                wasExplicitlyNamed = true;
                 return named;
             }
         }

@@ -9,6 +9,9 @@ public interface IWakeWordService
     event EventHandler? WakeWordDetected;
     event EventHandler? StopPhraseDetected;
 
+    // While Clicky talks, the microphone also hears Clicky.
+    bool IsAssistantSpeaking { get; set; }
+
     bool IsSupported { get; }
 
     Task StartAsync(CancellationToken cancellationToken);

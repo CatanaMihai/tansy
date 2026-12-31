@@ -5,12 +5,16 @@ using Clicky.Windows.Contracts;
 using Clicky.Windows.Infrastructure;
 using Clicky.Windows.Models;
 using NAudio.Wave;
+using System.Text.RegularExpressions;
 
 namespace Clicky.Windows.Services.Transcription;
 
 public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvider
 {
     private readonly LocalRuntimeOptions localRuntimeOptions;
+
+    // Whisper describes sounds in brackets, for example "[typing sounds]" or "(coughing)".
+    private static readonly Regex SoundDescriptionPattern = new(@"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪", RegexOptions.Compiled);
 
     private WaveInEvent? microphoneCapture;
     private WaveFileWriter? waveFileWriter;
@@ -22,6 +26,13 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
     private int quietestPeakAmplitude = int.MaxValue;
     private int consecutiveSpeechBufferCount;
     private int totalSpeechBufferCount;
+
+    private static readonly WaveFormat RecordingFormat = new(16_000, 16, 1);
+    private const int QuietBuffersBeforeEarlyTranscription = 5;
+    private readonly MemoryStream recordedAudioSoFar = new();
+    private int quietBufferCount;
+    private Task<string>? earlyTranscriptionTask;
+    private CancellationTokenSource? earlyTranscriptionCancellation;
 
     public event EventHandler<string>? PartialTranscriptUpdated;
 
@@ -49,7 +60,7 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
 
         microphoneCapture = new WaveInEvent
         {
-            WaveFormat = new WaveFormat(16_000, 16, 1),
+            WaveFormat = RecordingFormat,
             BufferMilliseconds = 100,
             NumberOfBuffers = 3
         };
@@ -57,6 +68,9 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
         quietestPeakAmplitude = int.MaxValue;
         consecutiveSpeechBufferCount = 0;
         totalSpeechBufferCount = 0;
+        quietBufferCount = 0;
+        recordedAudioSoFar.SetLength(0);
+        DiscardEarlyTranscription();
         waveFileWriter = new WaveFileWriter(tempWaveFilePath, microphoneCapture.WaveFormat);
 
         microphoneCapture.DataAvailable += HandleMicrophoneDataAvailable;
@@ -71,70 +85,158 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
         ClickyWindowsLogger.Log("LocalWhisperCliTranscriptionProvider: stopping recording and running whisper-cli.");
         StopRecording();
 
-        if (string.IsNullOrWhiteSpace(activeWaveFilePath) || !File.Exists(activeWaveFilePath))
+        string? recordedWaveFilePath = activeWaveFilePath;
+        activeWaveFilePath = null;
+        if (string.IsNullOrWhiteSpace(recordedWaveFilePath) || !File.Exists(recordedWaveFilePath))
         {
             return new FinalTranscriptResult { Text = "" };
         }
 
+        try
+        {
+            string transcriptionText = await TakeEarlyTranscriptAsync(cancellationToken)
+                ?? await TranscribeFileAsync(recordedWaveFilePath, cancellationToken);
+            ClickyWindowsLogger.Log(
+                $"LocalWhisperCliTranscriptionProvider: whisper-cli completed. transcript='{transcriptionText}'.");
+
+            return new FinalTranscriptResult
+            {
+                Text = transcriptionText,
+                RawText = transcriptionText,
+                Confidence = EstimateConfidence(transcriptionText),
+                Alternatives = []
+            };
+        }
+        finally
+        {
+            TryDeleteFile(recordedWaveFilePath);
+        }
+    }
+
+    // Recognition takes a couple of seconds, so it starts at the first pause instead of waiting
+    // until the user has clearly finished. If they carry on talking, that attempt is thrown away.
+    private void StartEarlyTranscription()
+    {
+        byte[] recordedAudio = recordedAudioSoFar.ToArray();
+        CancellationTokenSource cancellation = new();
+        earlyTranscriptionCancellation = cancellation;
+        earlyTranscriptionTask = Task.Run(async () =>
+        {
+            string snapshotPath = Path.Combine(Path.GetTempPath(), $"clicky-whisper-{Guid.NewGuid():N}.wav");
+            try
+            {
+                using (WaveFileWriter snapshotWriter = new(snapshotPath, RecordingFormat))
+                {
+                    snapshotWriter.Write(recordedAudio, 0, recordedAudio.Length);
+                }
+
+                return await TranscribeFileAsync(snapshotPath, cancellation.Token);
+            }
+            finally
+            {
+                TryDeleteFile(snapshotPath);
+            }
+        });
+    }
+
+    private void DiscardEarlyTranscription()
+    {
+        earlyTranscriptionCancellation?.Cancel();
+        earlyTranscriptionCancellation = null;
+        // Observe the cancellation so it is not reported as an unhandled error.
+        _ = earlyTranscriptionTask?.ContinueWith(task => _ = task.Exception, TaskScheduler.Default);
+        earlyTranscriptionTask = null;
+    }
+
+    private async Task<string?> TakeEarlyTranscriptAsync(CancellationToken cancellationToken)
+    {
+        Task<string>? earlyTask = earlyTranscriptionTask;
+        if (earlyTask is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            string transcript = await earlyTask.WaitAsync(cancellationToken);
+            earlyTranscriptionTask = null;
+            earlyTranscriptionCancellation = null;
+            return transcript;
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            ClickyWindowsLogger.LogException("LocalWhisperCliTranscriptionProvider.TakeEarlyTranscriptAsync", exception);
+            DiscardEarlyTranscription();
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            DiscardEarlyTranscription();
+            throw;
+        }
+    }
+
+    private async Task<string> TranscribeFileAsync(string waveFilePath, CancellationToken cancellationToken)
+    {
         string outputBasePath = Path.Combine(Path.GetTempPath(), $"clicky-whisper-output-{Guid.NewGuid():N}");
         string outputTextPath = $"{outputBasePath}.txt";
-
-        ProcessStartInfo processStartInfo = new()
-        {
-            FileName = localRuntimeOptions.WhisperExecutablePath,
-            Arguments = BuildWhisperArguments(activeWaveFilePath, outputBasePath),
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-
         using Process whisperProcess = new()
         {
-            StartInfo = processStartInfo
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = localRuntimeOptions.WhisperExecutablePath,
+                Arguments = BuildWhisperArguments(waveFilePath, outputBasePath),
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            }
         };
 
         whisperProcess.Start();
-        string whisperStandardErrorText = await whisperProcess.StandardError.ReadToEndAsync(cancellationToken);
-        await whisperProcess.WaitForExitAsync(cancellationToken);
-
-        string transcriptionText = "";
-        if (File.Exists(outputTextPath))
+        try
         {
-            transcriptionText = (await File.ReadAllTextAsync(outputTextPath, cancellationToken)).Trim();
+            Task<string> standardOutputTask = whisperProcess.StandardOutput.ReadToEndAsync(cancellationToken);
+            string whisperStandardErrorText = await whisperProcess.StandardError.ReadToEndAsync(cancellationToken);
+            string standardOutputText = await standardOutputTask;
+            await whisperProcess.WaitForExitAsync(cancellationToken);
+            if (whisperProcess.ExitCode != 0)
+            {
+                ClickyWindowsLogger.Log(
+                    $"LocalWhisperCliTranscriptionProvider: whisper-cli exit code {whisperProcess.ExitCode}. stderr: {whisperStandardErrorText}");
+                throw new InvalidOperationException(
+                    $"whisper-cli failed with exit code {whisperProcess.ExitCode}. Check the configured executable/model paths.");
+            }
+
+            string transcriptionText = File.Exists(outputTextPath)
+                ? await File.ReadAllTextAsync(outputTextPath, cancellationToken)
+                : standardOutputText;
+            transcriptionText = SoundDescriptionPattern.Replace(transcriptionText, " ").Trim();
+            return transcriptionText.Any(char.IsLetterOrDigit) ? transcriptionText : "";
         }
-        else
+        catch (OperationCanceledException)
         {
-            transcriptionText = (await whisperProcess.StandardOutput.ReadToEndAsync(cancellationToken)).Trim();
+            try
+            {
+                whisperProcess.Kill();
+            }
+            catch (InvalidOperationException)
+            {
+                // It had already finished.
+            }
+
+            throw;
         }
-
-        if (whisperProcess.ExitCode != 0)
+        finally
         {
-            ClickyWindowsLogger.Log(
-                $"LocalWhisperCliTranscriptionProvider: whisper-cli exit code {whisperProcess.ExitCode}. stderr: {whisperStandardErrorText}");
-            throw new InvalidOperationException(
-                $"whisper-cli failed with exit code {whisperProcess.ExitCode}. Check the configured executable/model paths.");
+            TryDeleteFile(outputTextPath);
         }
-
-        ClickyWindowsLogger.Log(
-            $"LocalWhisperCliTranscriptionProvider: whisper-cli completed. transcript length={transcriptionText.Length}.");
-
-        TryDeleteFile(activeWaveFilePath);
-        TryDeleteFile(outputTextPath);
-        activeWaveFilePath = null;
-
-        return new FinalTranscriptResult
-        {
-            Text = transcriptionText,
-            RawText = transcriptionText,
-            Confidence = EstimateConfidence(transcriptionText),
-            Alternatives = []
-        };
     }
 
     public Task CancelStreamingSessionAsync(CancellationToken cancellationToken)
     {
         StopRecording();
+        DiscardEarlyTranscription();
 
         if (!string.IsNullOrWhiteSpace(activeWaveFilePath))
         {
@@ -151,6 +253,7 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
         {
             waveFileWriter?.Write(e.Buffer, 0, e.BytesRecorded);
             waveFileWriter?.Flush();
+            recordedAudioSoFar.Write(e.Buffer, 0, e.BytesRecorded);
             ReportSpeechActivity(e.Buffer, e.BytesRecorded);
         }
         catch (Exception exception)
@@ -176,8 +279,17 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
         if (peakAmplitude < speechThreshold)
         {
             consecutiveSpeechBufferCount = 0;
+            quietBufferCount += 1;
+            if (totalSpeechBufferCount > 0 && quietBufferCount == QuietBuffersBeforeEarlyTranscription)
+            {
+                StartEarlyTranscription();
+            }
+
             return;
         }
+
+        quietBufferCount = 0;
+        DiscardEarlyTranscription();
 
         // Two loud buffers in a row, so a single click or key press does not count as speech.
         consecutiveSpeechBufferCount += 1;
@@ -209,13 +321,15 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
         waveFileWriter = null;
     }
 
+    // Do not add --prompt with example words. Whisper repeats them back when it hears noise, and
+    // Clicky then acts on requests nobody made.
     private string BuildWhisperArguments(string waveFilePath, string outputBasePath)
     {
         string escapedModelPath = $"\"{localRuntimeOptions.WhisperModelPath}\"";
         string escapedWaveFilePath = $"\"{waveFilePath}\"";
         string escapedOutputBasePath = $"\"{outputBasePath}\"";
 
-        return $"-m {escapedModelPath} -f {escapedWaveFilePath} -of {escapedOutputBasePath} -otxt -l {localRuntimeOptions.WhisperLanguage} -nt";
+        return $"-m {escapedModelPath} -f {escapedWaveFilePath} -of {escapedOutputBasePath} -otxt -l {localRuntimeOptions.WhisperLanguage} -nt -sns -t {Math.Clamp(Environment.ProcessorCount / 2, 4, 8)}";
     }
 
     private static void TryDeleteFile(string filePath)
@@ -232,37 +346,8 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
         }
     }
 
-    private static double EstimateConfidence(string transcriptionText)
-    {
-        string normalizedTranscript = transcriptionText.Trim().ToLowerInvariant();
-        if (string.IsNullOrWhiteSpace(normalizedTranscript))
-        {
-            return 0.1;
-        }
-
-        if (normalizedTranscript.Length < 4)
-        {
-            return 0.35;
-        }
-
-        string[] explicitActionHints =
-        [
-            "open", "launch", "start", "bring", "focus", "move", "minimize", "maximize",
-            "close", "type", "write", "play", "pause", "volume", "mute", "unmute",
-            "youtube", "browser", "brave", "chrome", "edge", "notepad", "word"
-        ];
-
-        bool containsExplicitActionHint = explicitActionHints.Any(normalizedTranscript.Contains);
-        if (containsExplicitActionHint)
-        {
-            return 0.72;
-        }
-
-        if (normalizedTranscript.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 3)
-        {
-            return 0.64;
-        }
-
-        return 0.58;
-    }
+    // whisper-cli gives no useful confidence. Short answers such as "yes" or "B" are as valid as
+    // long ones, so only silence counts as uncertain.
+    private static double EstimateConfidence(string transcriptionText) =>
+        string.IsNullOrWhiteSpace(transcriptionText) ? 0.1 : 0.8;
 }

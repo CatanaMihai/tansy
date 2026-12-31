@@ -16,7 +16,7 @@ namespace Clicky.Windows.Services.Chat;
 
 public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) }
@@ -86,6 +86,8 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         run_app_workflow    - run a deterministic workflow like word_new_document
         show_note           - show a movable on-screen note overlay; put content in action.text and title in target.elementName
         browser_read_page   - read the current browser page content (already captured in desktop state if browser is active)
+
+        for play_media_query, browser_search and browser_open_youtube_video put the search words in action.query.
 
         === HIGH-VALUE WORKFLOWS ===
         word_new_document
@@ -311,7 +313,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         }
     }
 
-    private static DesktopAction? MapAction(ActionDto dto)
+    internal static DesktopAction? MapAction(ActionDto dto)
     {
         string actionTypeName = !string.IsNullOrWhiteSpace(dto.ActionType)
             ? dto.ActionType
@@ -352,7 +354,8 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
             Target = target,
             Text = dto.Text,
             Url = dto.Url,
-            Query = dto.Query,
+            // Planners often put the search words in "text", which used to discard the whole action.
+            Query = string.IsNullOrWhiteSpace(dto.Query) && IsQueryAction(actionType) ? dto.Text : dto.Query,
             Keys = dto.Keys,
             VolumePercent = dto.VolumePercent,
             VolumeDelta = dto.VolumeDelta,
@@ -367,6 +370,11 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
             CoordinateScreenNumber = dto.Coordinates?.Screen
         };
     }
+
+    private static bool IsQueryAction(DesktopActionType actionType) =>
+        actionType is DesktopActionType.play_media_query
+            or DesktopActionType.browser_search
+            or DesktopActionType.browser_open_youtube_video;
 
     private static AssistantPlanResponse FallbackResponse(string rawText)
     {
@@ -736,7 +744,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         return (x, y, screenNumber, label);
     }
 
-    private static bool LooksLikeUnsafeBrowserScript(string? url)
+    internal static bool LooksLikeUnsafeBrowserScript(string? url)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
@@ -990,7 +998,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         public List<string>? SuccessChecks { get; set; }
     }
 
-    private sealed class ActionDto
+    internal sealed class ActionDto
     {
         [JsonPropertyName("actionType")]
         public string ActionType { get; set; } = "";
@@ -1041,7 +1049,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         public CoordinatesDto? Coordinates { get; set; }
     }
 
-    private sealed class TargetDto
+    internal sealed class TargetDto
     {
         [JsonPropertyName("kind")]
         public string Kind { get; set; } = "app";
@@ -1074,7 +1082,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         public string? AppWorkflowName { get; set; }
     }
 
-    private sealed class CoordinatesDto
+    internal sealed class CoordinatesDto
     {
         [JsonPropertyName("x")]
         public int? X { get; set; }

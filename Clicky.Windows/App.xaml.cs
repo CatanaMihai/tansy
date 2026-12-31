@@ -7,6 +7,7 @@ using Clicky.Windows.Services.Chat;
 using Clicky.Windows.Services.Chat.Subscription;
 using Clicky.Windows.Services.Desktop;
 using Clicky.Windows.Services.Desktop.Interaction;
+using Clicky.Windows.Services.Notes;
 using Clicky.Windows.Services.Overlay;
 using Clicky.Windows.Services.Permissions;
 using Clicky.Windows.Services.ScreenCapture;
@@ -22,10 +23,13 @@ namespace Clicky.Windows;
 
 public partial class App : System.Windows.Application
 {
+    private ISystemControlService? systemControlService;
     private MainWindow? mainWindow;
     private TrayIconManager? trayIconManager;
     private WindowsAppSettingsStore? windowsAppSettingsStore;
     private ISubscriptionCliRunner? subscriptionCliRunner;
+    private ISpeechPlaybackClient? speechPlaybackClient;
+    private ThemeService? themeService;
 
     public App()
     {
@@ -41,6 +45,8 @@ public partial class App : System.Windows.Application
         WorkerProxyOptions workerProxyOptions = runtimeConfiguration.WorkerProxyOptions;
         LocalRuntimeOptions localRuntimeOptions = runtimeConfiguration.LocalRuntimeOptions;
         RuntimeCapabilityProfileService runtimeCapabilityProfileService = new(runtimeConfiguration.RuntimeMode);
+        UiPreferences uiPreferences = UiPreferences.Load(windowsAppSettingsStore.SettingsDirectoryPath);
+        themeService = new ThemeService(uiPreferences);
         MemoryStore memoryStore = new(windowsAppSettingsStore.SettingsDirectoryPath);
         SpeechUnderstandingService speechUnderstandingService = new();
         ContextWindowPolicyService contextWindowPolicyService = new();
@@ -57,7 +63,7 @@ public partial class App : System.Windows.Application
         IWindowInventoryService windowInventoryService = new WindowInventoryService();
         IInstalledAppCatalogService installedAppCatalogService = new InstalledAppCatalogService();
         IMediaSessionService mediaSessionService = new MediaSessionService();
-        ISystemControlService systemControlService = new SystemControlService();
+        systemControlService = new SystemControlService();
         IUiAutomationService uiAutomationService = new WindowsUiAutomationService();
         IApplicationWorkflowLibrary applicationWorkflowLibrary = new ApplicationWorkflowLibrary();
 
@@ -68,7 +74,7 @@ public partial class App : System.Windows.Application
             systemControlService,
             uiAutomationService);
 
-        NoteOverlayService noteOverlayService = new();
+        NoteOverlayService noteOverlayService = new(uiPreferences);
 
         IDesktopActionExecutor desktopActionExecutor = new DesktopActionExecutor(
             mediaSessionService,
@@ -80,7 +86,6 @@ public partial class App : System.Windows.Application
             noteOverlayService);
 
         IChatClient chatClient;
-        ISpeechPlaybackClient speechPlaybackClient;
         ITranscriptionProvider transcriptionProvider;
         IDesktopPlanningClient desktopPlanningClient;
 
@@ -110,7 +115,13 @@ public partial class App : System.Windows.Application
         }
 
         PageStudySkill pageStudySkill = new(chatClient, screenCaptureService, uiAutomationService, noteOverlayService, learningSkill);
-        IntentGateService intentGateService = new(musicPlaybackSkill, calendarReadService, emailReadService, learningSkill, pageStudySkill);
+        IntentGateService intentGateService = new(
+            musicPlaybackSkill,
+            calendarReadService,
+            emailReadService,
+            learningSkill,
+            pageStudySkill,
+            SubscriptionOptions.IsSubscriptionRuntimeMode(runtimeConfiguration.RuntimeMode));
 
         IWakeWordService? wakeWordService = runtimeConfiguration.InteractionOptions.WakeWordEnabled
             ? new WindowsSpeechWakeWordService(runtimeConfiguration.InteractionOptions.WakeWord)
@@ -128,10 +139,13 @@ public partial class App : System.Windows.Application
             desktopStateService,
             desktopActionExecutor,
             systemControlService,
+            mediaSessionService,
             speechUnderstandingService,
             memoryStore,
             intentGateService,
             contextWindowPolicyService,
+            new ReadingContextService(screenCaptureService),
+            SubscriptionOptions.IsSubscriptionRuntimeMode(runtimeConfiguration.RuntimeMode),
             runtimeCapabilityProfileService.CurrentProfile,
             wakeWordService,
             runtimeConfiguration.InteractionOptions,
@@ -145,25 +159,43 @@ public partial class App : System.Windows.Application
             },
             noteOverlayService);
 
+        NotesViewModel notesViewModel = new(new NotesStore(windowsAppSettingsStore.SettingsDirectoryPath), uiPreferences);
         MainWindowViewModel mainWindowViewModel = new(
             conversationOrchestrator,
             runtimeConfiguration,
-            windowsAppSettingsStore);
-
-        noteOverlayService.SetNoteAddedCallback(mainWindowViewModel.AddNote);
+            windowsAppSettingsStore,
+            notesViewModel,
+            uiPreferences);
 
         mainWindow = new MainWindow();
-        mainWindow.Initialize(mainWindowViewModel, conversationOrchestrator);
-        mainWindow.Show();
-        mainWindow.Activate();
+        mainWindow.Initialize(mainWindowViewModel, conversationOrchestrator, noteOverlayService);
+        noteOverlayService.Initialize(notesViewModel.Add, note =>
+        {
+            notesViewModel.Reveal(note);
+            mainWindow.ShowNotes();
+        });
+        // "--background" starts in the tray, without a window taking over the screen.
+        if (!e.Args.Contains("--background"))
+        {
+            mainWindow.Show();
+            mainWindow.Activate();
+        }
 
         trayIconManager = new TrayIconManager(mainWindow, conversationOrchestrator);
         trayIconManager.Initialize();
+
+        _ = uiPreferences.StartsListeningOnLaunch
+            ? conversationOrchestrator.StartAsync()
+            : conversationOrchestrator.RefreshPermissionsAsync();
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        systemControlService?.RestoreAfterListening();
         subscriptionCliRunner?.Dispose();
+        trayIconManager?.Dispose();
+        themeService?.Dispose();
+        (speechPlaybackClient as IDisposable)?.Dispose();
         base.OnExit(e);
     }
 

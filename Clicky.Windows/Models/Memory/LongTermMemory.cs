@@ -7,6 +7,7 @@ public sealed class LongTermMemory
     public List<string> RecentTargets { get; set; } = [];
     public List<string> RecentSites { get; set; } = [];
     public List<string> RecentTasks { get; set; } = [];
+    public List<string> RememberedFacts { get; set; } = [];
     public string PreferredBrowser { get; set; } = "";
     public string PreferredMusicApp { get; set; } = "";
     public string PreferredMusicSource { get; set; } = "";

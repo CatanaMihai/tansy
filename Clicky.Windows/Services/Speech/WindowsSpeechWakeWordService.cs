@@ -1,6 +1,8 @@
+using System.Speech.AudioFormat;
 using System.Speech.Recognition;
 using Clicky.Windows.Contracts;
 using Clicky.Windows.Infrastructure;
+using Clicky.Windows.Services.Audio;
 
 namespace Clicky.Windows.Services.Speech;
 
@@ -19,7 +21,12 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
         "stop clicky"
     ];
 
+    // In a recorded lecture, words that sounded like "clicky" kept at most 0.23 of their loudness
+    // after the speakers were removed. A person talking over it kept 0.30 to 1.
+    private const double MinimumRoomSoundShare = 0.3;
+
     private SpeechRecognitionEngine? recognitionEngine;
+    private EchoCancelledMicrophoneStream? microphoneStream;
     private bool isRunning;
     private bool isPaused;
 
@@ -27,6 +34,7 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
     public event EventHandler? StopPhraseDetected;
 
     public bool IsSupported { get; private set; } = true;
+    public bool IsAssistantSpeaking { get; set; }
 
     public WindowsSpeechWakeWordService(string wakeWord)
     {
@@ -46,7 +54,7 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
 
             recognitionEngine.SpeechRecognized += HandleSpeechRecognized;
             recognitionEngine.SpeechRecognitionRejected += HandleSpeechRejected;
-            recognitionEngine.SetInputToDefaultAudioDevice();
+            ConnectMicrophone(recognitionEngine);
             recognitionEngine.RecognizeAsync(RecognizeMode.Multiple);
             isRunning = true;
             isPaused = false;
@@ -71,6 +79,8 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
                 recognitionEngine.SpeechRecognized -= HandleSpeechRecognized;
                 recognitionEngine.SpeechRecognitionRejected -= HandleSpeechRejected;
                 recognitionEngine.RecognizeAsyncCancel();
+                microphoneStream?.Dispose();
+                microphoneStream = null;
                 recognitionEngine.Dispose();
                 recognitionEngine = null;
             }
@@ -83,8 +93,25 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
         return Task.CompletedTask;
     }
 
-    // Pause/Resume release and re-acquire the microphone so a full transcription
-    // turn (which uses NAudio) does not contend with the SAPI recognizer.
+    private void ConnectMicrophone(SpeechRecognitionEngine engine)
+    {
+        EchoCancelledMicrophoneStream stream = new();
+        try
+        {
+            stream.Start();
+            engine.SetInputToAudioStream(stream, new SpeechAudioFormatInfo(EchoCanceller.SampleRate, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
+            microphoneStream = stream;
+        }
+        catch (Exception exception)
+        {
+            // Still useful without echo removal, only easier to fool.
+            ClickyWindowsLogger.LogException("WindowsSpeechWakeWordService.ConnectMicrophone", exception);
+            stream.Dispose();
+            engine.SetInputToDefaultAudioDevice();
+        }
+    }
+
+    // Pausing keeps the recognizer from reacting while a full transcription turn is recording.
     public void Pause()
     {
         if (!isRunning || isPaused || recognitionEngine is null)
@@ -94,7 +121,15 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
 
         try
         {
-            recognitionEngine.RecognizeAsyncCancel();
+            if (microphoneStream is not null)
+            {
+                microphoneStream.IsPaused = true;
+            }
+            else
+            {
+                recognitionEngine.RecognizeAsyncCancel();
+            }
+
             isPaused = true;
             ClickyWindowsLogger.Log("WindowsSpeechWakeWordService: paused.");
         }
@@ -113,7 +148,15 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
 
         try
         {
-            recognitionEngine.RecognizeAsync(RecognizeMode.Multiple);
+            if (microphoneStream is not null)
+            {
+                microphoneStream.IsPaused = false;
+            }
+            else
+            {
+                recognitionEngine.RecognizeAsync(RecognizeMode.Multiple);
+            }
+
             isPaused = false;
             ClickyWindowsLogger.Log("WindowsSpeechWakeWordService: resumed.");
         }
@@ -176,23 +219,42 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
 
     private void HandleSpeechRecognized(object? sender, SpeechRecognizedEventArgs e)
     {
-        if (e.Result is null)
+        if (e.Result is null || isPaused)
         {
             return;
         }
 
-        // SAPI confidence is conservative for invented words like "clicky";
-        // keep the threshold low and rely on the tiny fixed grammar for accuracy.
-        if (e.Result.Confidence < 0.35f)
+        // Saying "clicky" clearly scores above 0.9. Lower scores are mostly videos and music.
+        if (e.Result.Confidence < 0.6f)
         {
             return;
         }
 
         string heard = e.Result.Text.Trim().ToLowerInvariant();
-        ClickyWindowsLogger.Log($"WindowsSpeechWakeWordService: heard '{heard}' (confidence {e.Result.Confidence:0.00}).");
+        double roomSoundShare = e.Result.Audio is { } audio && microphoneStream is not null
+            ? microphoneStream.GetRoomSoundShare(audio.AudioPosition, audio.Duration)
+            : 1;
+        ClickyWindowsLogger.Log($"WindowsSpeechWakeWordService: heard '{heard}' (confidence {e.Result.Confidence:0.00}, {roomSoundShare:0.00} from the room).");
+        if (roomSoundShare < MinimumRoomSoundShare)
+        {
+            ClickyWindowsLogger.Log("WindowsSpeechWakeWordService: ignored, it came from the computer's own speakers.");
+            return;
+        }
 
         if (stopPhrases.Any(stopPhrase => heard.Contains(stopPhrase)))
         {
+            // Clicky's own voice through the speakers has scored 0.86 for "cancel that" and 0.84 for
+            // "stop clicky", which cut its answers off. No threshold separates that from the user,
+            // so while it talks the keyboard shortcut is the way to interrupt. Song vocals have
+            // reached 0.78, and a clear "clicky stop" scores around 0.9.
+            // A lecture has reached 0.88 with 0.38 of the sound left.
+            bool isClearEnough = !IsAssistantSpeaking && e.Result.Confidence >= 0.85f && roomSoundShare >= 0.5;
+            if (!isClearEnough)
+            {
+                ClickyWindowsLogger.Log("WindowsSpeechWakeWordService: ignored an unclear stop phrase.");
+                return;
+            }
+
             StopPhraseDetected?.Invoke(this, EventArgs.Empty);
             return;
         }

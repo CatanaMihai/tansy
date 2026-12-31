@@ -11,7 +11,6 @@ public sealed class OverlayWindowViewModel : INotifyPropertyChanged
     private double pointerTop = 120;
     private double bubbleLeft = 166;
     private double bubbleTop = 82;
-    private Visibility overlayVisibility = Visibility.Collapsed;
     private Visibility pointerVisibility = Visibility.Collapsed;
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -41,18 +40,9 @@ public sealed class OverlayWindowViewModel : INotifyPropertyChanged
         {
             visualState = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(IsListening));
-            OnPropertyChanged(nameof(IsStandby));
-            OnPropertyChanged(nameof(IsProcessing));
-            OnPropertyChanged(nameof(IsResponding));
-            OnPropertyChanged(nameof(IsPointing));
-            OnPropertyChanged(nameof(IsExecuting));
-            OnPropertyChanged(nameof(ListeningVisibility));
-            OnPropertyChanged(nameof(StandbyVisibility));
-            OnPropertyChanged(nameof(ProcessingVisibility));
-            OnPropertyChanged(nameof(PointingVisibility));
-            OnPropertyChanged(nameof(ExecutingVisibility));
-            OnPropertyChanged(nameof(PointerBrush));
+            OnPropertyChanged(nameof(OrbSize));
+            OnPropertyChanged(nameof(OrbVisibility));
+            OnPropertyChanged(nameof(RingVisibility));
         }
     }
 
@@ -63,7 +53,6 @@ public sealed class OverlayWindowViewModel : INotifyPropertyChanged
         {
             responseText = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(ResponseVisibility));
             OnPropertyChanged(nameof(BubbleVisibility));
         }
     }
@@ -108,39 +97,10 @@ public sealed class OverlayWindowViewModel : INotifyPropertyChanged
         }
     }
 
-    public Visibility OverlayVisibility
-    {
-        get => overlayVisibility;
-        set
-        {
-            overlayVisibility = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public Visibility ResponseVisibility => string.IsNullOrWhiteSpace(ResponseText) ? Visibility.Collapsed : Visibility.Visible;
-    public bool IsListening => VisualState == OverlayVisualState.Listening;
-    public bool IsStandby => VisualState == OverlayVisualState.Standby;
-    public bool IsProcessing => VisualState == OverlayVisualState.Processing;
-    public bool IsResponding => VisualState == OverlayVisualState.Responding;
-    public bool IsPointing => VisualState == OverlayVisualState.Pointing;
-    public bool IsExecuting => VisualState == OverlayVisualState.Executing;
-    public Visibility StandbyVisibility => IsStandby ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility ListeningVisibility => IsListening ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility ProcessingVisibility => IsProcessing ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility PointingVisibility => IsPointing ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility ExecutingVisibility => IsExecuting ? Visibility.Visible : Visibility.Collapsed;
-
-    public System.Windows.Media.Brush PointerBrush => VisualState switch
-    {
-        OverlayVisualState.Standby    => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(56, 139, 253)),
-        OverlayVisualState.Listening  => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(63,  185, 80)),
-        OverlayVisualState.Processing => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(210, 153, 34)),
-        OverlayVisualState.Responding => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(56,  139, 253)),
-        OverlayVisualState.Executing  => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(188, 140, 255)),
-        OverlayVisualState.Pointing   => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(14,  165, 233)),
-        _ => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(56, 139, 253))
-    };
+    // Out of the way at rest, and larger once there is something to show.
+    public double OrbSize => VisualState == OverlayVisualState.Standby ? 16 : 40;
+    public Visibility RingVisibility => VisualState == OverlayVisualState.Pointing ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility OrbVisibility => VisualState == OverlayVisualState.Pointing ? Visibility.Collapsed : Visibility.Visible;
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
     {

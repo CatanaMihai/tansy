@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -31,6 +32,12 @@ public sealed class LearningSkill : ILearningSkill
     {
         if (!LooksLikeLearningRequest(normalizedTranscript))
         {
+            return new ConnectorReadResult { WasHandled = false };
+        }
+
+        if (!await IsLifeTrackerRunningAsync(cancellationToken))
+        {
+            // Let the assistant answer instead of reading out a server error.
             return new ConnectorReadResult { WasHandled = false };
         }
 
@@ -85,6 +92,24 @@ public sealed class LearningSkill : ILearningSkill
         }
 
         return new ConnectorReadResult { WasHandled = false };
+    }
+
+    private async Task<bool> IsLifeTrackerRunningAsync(CancellationToken cancellationToken)
+    {
+        Uri lifeTrackerUri = new(baseUrl);
+        using TcpClient connection = new();
+        try
+        {
+            using CancellationTokenSource connectionTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            connectionTimeout.CancelAfter(TimeSpan.FromMilliseconds(300));
+            await connection.ConnectAsync(lifeTrackerUri.Host, lifeTrackerUri.Port, connectionTimeout.Token);
+            return true;
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && exception is (SocketException or OperationCanceledException))
+        {
+            return false;
+        }
     }
 
     // ── add_learning_note ─────────────────────────────────────────────────────

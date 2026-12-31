@@ -175,6 +175,17 @@ public sealed class ApplicationInteractionExecutor : IApplicationInteractionExec
         UiElementLocator locator = BuildLocator(action, targetWindow);
         UiElementInfo? resolvedElement = uiAutomationService.ResolveElement(targetWindow, locator);
 
+        // Many controls share a name, such as "Play". The planner's point says which one it meant,
+        // so a match somewhere else on screen is the wrong control.
+        if (action.ActionType == DesktopActionType.click_visible_target
+            && hasClickPoint
+            && !(resolvedElement is not null && ContainsPoint(resolvedElement, clickX, clickY))
+            && TryClickCoordinates(clickX, clickY))
+        {
+            await Task.Delay(250, cancellationToken);
+            return BuildCoordinateClickResult(action, targetWindow, clickX, clickY);
+        }
+
         if (action.ActionType == DesktopActionType.click_visible_target
             && resolvedElement is not null
             && TryClickMatchedElementBounds(resolvedElement))
@@ -623,6 +634,12 @@ public sealed class ApplicationInteractionExecutor : IApplicationInteractionExec
             CurrentUiTarget = action.Target?.ElementName ?? $"screen point {clickX},{clickY}"
         };
     }
+
+    private static bool ContainsPoint(UiElementInfo element, int x, int y) =>
+        x >= element.BoundsLeft
+        && x <= element.BoundsLeft + element.BoundsWidth
+        && y >= element.BoundsTop
+        && y <= element.BoundsTop + element.BoundsHeight;
 
     private static bool TryClickMatchedElementBounds(UiElementInfo matchedElement)
     {

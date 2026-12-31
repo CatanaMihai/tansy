@@ -31,6 +31,15 @@ No API keys and no Worker needed. Clicky launches the official CLI you are alrea
 
 In `claude` and `codex` modes speech recognition is local (whisper.cpp) and the voice is local (Piper, or the Windows voice when the TTS provider is blank). Set the Whisper paths in Settings.
 
+In these modes Clicky is a general assistant and study helper:
+
+- "Explain this" refers to the text you have selected, then what the mouse is on, then the window you are using. Clicky reads the page text as well as a close-up picture of the window, and both are sent to Claude or ChatGPT with your request.
+- It speaks while the answer is still being written, puts formulas and study notes in a note (kept in `%LOCALAPPDATA%\Clicky\notes.json` and listed under Notes), and remembers facts you tell it, such as exam dates (stored in `%LOCALAPPDATA%\Clicky\assistant-memory.json`).
+- News, scores and similar questions use a separate web search in `claude` mode. It gets the question only, never your screen.
+- Press the shortcut to interrupt an answer. Saying "Clicky stop" only works while it is not talking, because it would otherwise react to its own voice.
+
+The default Claude model is `opus`. `sonnet` uses less of your plan's allowance but made more mistakes when checking maths.
+
 Requests count toward your plan's normal usage limits. This is for personal use on your own machine: Anthropic does not allow third-party products to offer Claude subscription login to other people.
 
 ## Windows App

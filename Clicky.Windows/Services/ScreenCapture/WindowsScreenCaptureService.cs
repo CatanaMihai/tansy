@@ -4,13 +4,16 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Clicky.Windows.Contracts;
+using Clicky.Windows.Infrastructure;
 using Clicky.Windows.Models;
+using Clicky.Windows.Models.Desktop;
 
 namespace Clicky.Windows.Services.ScreenCapture;
 
 public sealed class WindowsScreenCaptureService : IScreenCaptureService
 {
     private const int MaxPlannerImageLongestEdge = 1600;
+    private const int MaxCloseUpWidth = 1800;
 
     public Task<IReadOnlyList<CompanionScreenCapture>> CaptureAllScreensAsync(CancellationToken cancellationToken)
     {
@@ -36,6 +39,59 @@ public sealed class WindowsScreenCaptureService : IScreenCaptureService
         }
 
         return Task.FromResult<IReadOnlyList<CompanionScreenCapture>>(screenCaptures);
+    }
+
+    public CompanionScreenCapture? CaptureWindowCloseUp(WindowInfo window, int? centerX = null)
+    {
+        try
+        {
+            Rectangle windowBounds = new(window.Left, window.Top, window.Width, window.Height);
+            Rectangle closeUpBounds = Rectangle.Intersect(windowBounds, Screen.FromRectangle(windowBounds).Bounds);
+            if (closeUpBounds.Width > MaxCloseUpWidth)
+            {
+                // Shrinking a whole ultrawide window would blur the text again, so show the part
+                // around the mouse.
+                int cropCenterX = centerX
+                    ?? (closeUpBounds.Contains(Cursor.Position)
+                        ? Cursor.Position.X
+                        : closeUpBounds.Left + (closeUpBounds.Width / 2));
+                int left = Math.Clamp(cropCenterX - (MaxCloseUpWidth / 2), closeUpBounds.Left, closeUpBounds.Right - MaxCloseUpWidth);
+                closeUpBounds = new Rectangle(left, closeUpBounds.Top, MaxCloseUpWidth, closeUpBounds.Height);
+            }
+
+            using Bitmap bitmap = new(closeUpBounds.Width, closeUpBounds.Height, PixelFormat.Format24bppRgb);
+            using Graphics graphics = Graphics.FromImage(bitmap);
+            graphics.CopyFromScreen(closeUpBounds.Location, System.Drawing.Point.Empty, closeUpBounds.Size, CopyPixelOperation.SourceCopy);
+            using Bitmap closeUpBitmap = CreatePlannerBitmap(bitmap);
+            using MemoryStream imageMemoryStream = new();
+            SaveJpeg(closeUpBitmap, imageMemoryStream, 80L);
+
+            return new CompanionScreenCapture
+            {
+                ImageData = imageMemoryStream.ToArray(),
+                Label = $"close-up of the window in use, \"{window.Title}\", for reading only",
+                ScreenId = "close-up",
+                DeviceName = "",
+                IsPrimary = false,
+                IsCursorScreen = false,
+                PlannerPixelWidth = closeUpBitmap.Width,
+                PlannerPixelHeight = closeUpBitmap.Height,
+                PixelWidth = closeUpBounds.Width,
+                PixelHeight = closeUpBounds.Height,
+                LogicalWidth = closeUpBounds.Width,
+                LogicalHeight = closeUpBounds.Height,
+                DpiX = 96,
+                DpiY = 96,
+                VirtualLeft = closeUpBounds.Left,
+                VirtualTop = closeUpBounds.Top,
+                ScaleFactor = 1
+            };
+        }
+        catch (Exception exception)
+        {
+            ClickyWindowsLogger.LogException("WindowsScreenCaptureService.CaptureWindowCloseUp", exception);
+            return null;
+        }
     }
 
     private static CompanionScreenCapture? TryCaptureSingleScreen(int screenIndex, Screen screen, Rectangle bounds, bool isCursorScreen)

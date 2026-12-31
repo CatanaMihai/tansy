@@ -1,170 +1,116 @@
 using Clicky.Windows.Core;
+using Clicky.Windows.Infrastructure;
+using Clicky.Windows.Services.Overlay;
 using Clicky.Windows.ViewModels;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
-using WpfColor = System.Windows.Media.Color;
-using WpfBrush = System.Windows.Media.SolidColorBrush;
-using WpfBrushes = System.Windows.Media.Brushes;
 
 namespace Clicky.Windows;
 
 public partial class MainWindow : Window
 {
-    private MainWindowViewModel? mainWindowViewModel;
+    private const string MaximizeIcon = "\uE922";
+    private const string RestoreIcon = "\uE923";
     private ConversationOrchestrator? conversationOrchestrator;
     private bool allowCloseToExit;
-
-    private static readonly WpfBrush ActiveNavBorder = new(WpfColor.FromRgb(59, 130, 246));
-    private static readonly WpfBrush InactiveNavBorder = new(WpfColor.FromArgb(0, 0, 0, 0));
-    private static readonly WpfBrush ActiveNavText = new(WpfColor.FromRgb(249, 250, 251));
-    private static readonly WpfBrush InactiveNavText = new(WpfColor.FromRgb(156, 163, 175));
 
     public MainWindow()
     {
         InitializeComponent();
         Closing += HandleWindowClosing;
+        StateChanged += (_, _) => FitToWindowState();
+        SourceInitialized += (_, _) => ThemeService.MatchWindowFrame(this);
     }
 
-    public void Initialize(MainWindowViewModel initializedMainWindowViewModel, ConversationOrchestrator initializedConversationOrchestrator)
+    public void Initialize(
+        MainWindowViewModel viewModel,
+        ConversationOrchestrator initializedConversationOrchestrator,
+        NoteOverlayService noteOverlayService)
     {
-        mainWindowViewModel = initializedMainWindowViewModel;
         conversationOrchestrator = initializedConversationOrchestrator;
-        DataContext = initializedMainWindowViewModel;
+        DataContext = viewModel;
+        Home.Initialize(viewModel, initializedConversationOrchestrator);
+        Notes.Initialize(viewModel.Notes, noteOverlayService);
+        Settings.Initialize(viewModel, initializedConversationOrchestrator, RestartClickyOnly);
     }
 
     public void HideToTray() => Hide();
 
+    public void BringForward()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Activate();
+    }
+
+    public void ShowNotes()
+    {
+        NotesTab.IsChecked = true;
+        BringForward();
+    }
+
     public void AllowCloseToExit()
     {
         allowCloseToExit = true;
-        Close();
+        // The overlay windows would otherwise keep the app alive.
+        System.Windows.Application.Current.Shutdown();
     }
 
-    // ── Tab navigation ──────────────────────────────────────────────
-
-    private void NavHomeButton_Click(object sender, RoutedEventArgs e) => SwitchTab("Home");
-    private void NavNotesButton_Click(object sender, RoutedEventArgs e) => SwitchTab("Notes");
-    private void NavSettingsButton_Click(object sender, RoutedEventArgs e) => SwitchTab("Settings");
-
-    private void SwitchTab(string tab)
+    private void Tab_Checked(object sender, RoutedEventArgs e)
     {
-        HomeTabPanel.Visibility = tab == "Home" ? Visibility.Visible : Visibility.Collapsed;
-        NotesTabPanel.Visibility = tab == "Notes" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsTabPanel.Visibility = tab == "Settings" ? Visibility.Visible : Visibility.Collapsed;
-
-        SetNavItemActive(HomeNavBorder, HomeNavText, HomeNavIcon, tab == "Home");
-        SetNavItemActive(NotesNavBorder, NotesNavText, NotesNavIcon, tab == "Notes");
-        SetNavItemActive(SettingsNavBorder, SettingsNavText, SettingsNavIcon, tab == "Settings");
-
-        if (mainWindowViewModel is not null)
+        // Home is checked while the window is still being built.
+        if (Settings is null)
         {
-            mainWindowViewModel.ActiveTab = tab;
+            return;
+        }
+        Home.Visibility = HomeTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        Notes.Visibility = NotesTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        Settings.Visibility = SettingsTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void ListeningSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        if (conversationOrchestrator is null)
+        {
+            return;
+        }
+
+        if (conversationOrchestrator.IsRunning)
+        {
+            await conversationOrchestrator.StopAsync();
+        }
+        else
+        {
+            await conversationOrchestrator.StartAsync();
         }
     }
 
-    private static void SetNavItemActive(
-        System.Windows.Controls.Border border,
-        System.Windows.Controls.TextBlock text,
-        System.Windows.Shapes.Path icon,
-        bool active)
+    // ── Window frame ────────────────────────────────────────────────
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void MaximizeButton_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void FitToWindowState()
     {
-        border.BorderBrush = active ? ActiveNavBorder : InactiveNavBorder;
-        text.Foreground = active ? ActiveNavText : InactiveNavText;
-        icon.Fill = active ? ActiveNavText : InactiveNavText;
+        bool isMaximized = WindowState == WindowState.Maximized;
+        MaximizeButton.Content = isMaximized ? RestoreIcon : MaximizeIcon;
+        // Windows pushes the edges of a maximized window past the screen by the width of its border.
+        Root.Margin = isMaximized
+            ? new Thickness(
+                SystemParameters.WindowResizeBorderThickness.Left + 4,
+                SystemParameters.WindowResizeBorderThickness.Top + 4,
+                SystemParameters.WindowResizeBorderThickness.Right + 4,
+                SystemParameters.WindowResizeBorderThickness.Bottom + 4)
+            : new Thickness(0);
     }
-
-    // ── Voice controls ──────────────────────────────────────────────
-
-    private async void StartListeningButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (conversationOrchestrator is null) return;
-        await conversationOrchestrator.RefreshPermissionsAsync();
-        await conversationOrchestrator.StartAsync();
-    }
-
-    private async void StopButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (conversationOrchestrator is null) return;
-        await conversationOrchestrator.StopAsync();
-    }
-
-    private async void RefreshChecksButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (conversationOrchestrator is null) return;
-        await conversationOrchestrator.RefreshPermissionsAsync();
-    }
-
-    private async void OpenMicrophoneSettingsButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (conversationOrchestrator is null) return;
-        await conversationOrchestrator.OpenMicrophonePrivacySettingsAsync();
-    }
-
-    private async void OpenDisplaySettingsButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (conversationOrchestrator is null) return;
-        await conversationOrchestrator.OpenScreenCaptureGuidanceAsync();
-    }
-
-    // ── Tray / window ───────────────────────────────────────────────
-
-    private void HideToTrayButton_Click(object sender, RoutedEventArgs e) => HideToTray();
-
-    private void SaveRuntimeSettingsButton_Click(object sender, RoutedEventArgs e) =>
-        mainWindowViewModel?.SaveSettings();
-
-    private void RestartClickyButton_Click(object sender, RoutedEventArgs e) =>
-        RestartClickyOnly();
-
-    // ── Memory ──────────────────────────────────────────────────────
-
-    private void ClearTaskButton_Click(object sender, RoutedEventArgs e) =>
-        conversationOrchestrator?.ClearCurrentTaskMemory();
-
-    private void ClearSessionButton_Click(object sender, RoutedEventArgs e) =>
-        conversationOrchestrator?.ClearSessionMemory();
-
-    private void ClearLongTermButton_Click(object sender, RoutedEventArgs e) =>
-        conversationOrchestrator?.ClearLongTermMemory();
-
-    // ── Confirmation ────────────────────────────────────────────────
-
-    private void ConfirmActionButton_Click(object sender, RoutedEventArgs e) =>
-        conversationOrchestrator?.ConfirmPendingAction();
-
-    private void DenyActionButton_Click(object sender, RoutedEventArgs e) =>
-        conversationOrchestrator?.DenyPendingAction();
-
-    // ── Typed input ─────────────────────────────────────────────────
-
-    private async void SendTypedInputButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (mainWindowViewModel is null) return;
-        await mainWindowViewModel.SubmitTypedInputAsync();
-        TypedInputBox.Focus();
-    }
-
-    private async void TypedInputBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
-    {
-        if (e.Key == System.Windows.Input.Key.Enter && mainWindowViewModel is not null)
-        {
-            e.Handled = true;
-            await mainWindowViewModel.SubmitTypedInputAsync();
-        }
-    }
-
-    // ── Notes tab ───────────────────────────────────────────────────
-
-    private void DeleteNoteButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is System.Windows.Controls.Button btn && btn.Tag is string id)
-        {
-            mainWindowViewModel?.DeleteNote(id);
-        }
-    }
-
-    // ── Window close ────────────────────────────────────────────────
 
     private void HandleWindowClosing(object? sender, CancelEventArgs e)
     {

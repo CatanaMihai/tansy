@@ -19,4 +19,6 @@ public sealed class DesktopObservation
     public WindowUiSummary? TargetWindowUiSummary { get; init; }
     public IReadOnlyList<string> KnownWorkflowStates { get; init; } = [];
     public BrowserPageSnapshot? BrowserPage { get; init; }
+    public ReadingContext? Reading { get; init; }
+    public IReadOnlyList<string> InstalledMusicApps { get; init; } = [];
 }

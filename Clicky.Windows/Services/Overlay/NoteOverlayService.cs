@@ -1,91 +1,49 @@
+using Clicky.Windows.Configuration;
 using Clicky.Windows.Infrastructure;
+using Clicky.Windows.Models.Assistant;
 
 namespace Clicky.Windows.Services.Overlay;
 
-public sealed class NoteOverlayService
+public sealed class NoteOverlayService(UiPreferences preferences)
 {
     private NoteOverlayWindow? noteWindow;
-    private Action<string, string>? onNoteAdded;
+    private Action<SavedNote>? onNoteAdded;
+    private Action<SavedNote>? onShowInNotes;
 
-    public void SetNoteAddedCallback(Action<string, string> callback)
+    public void Initialize(Action<SavedNote> initializedOnNoteAdded, Action<SavedNote> initializedOnShowInNotes)
     {
-        onNoteAdded = callback;
+        onNoteAdded = initializedOnNoteAdded;
+        onShowInNotes = initializedOnShowInNotes;
     }
 
+    // Saves a new note and shows it on screen.
     public void ShowNote(string title, string content)
     {
-        try
+        SavedNote note = new() { Title = string.IsNullOrWhiteSpace(title) ? "Note" : title.Trim(), Content = content };
+        RunOnUiThread(() =>
         {
-            System.Windows.Application.Current.Dispatcher.Invoke(() =>
-            {
-                if (noteWindow is null)
-                {
-                    noteWindow = new NoteOverlayWindow();
-                }
-
-                noteWindow.SetTitle(title);
-                noteWindow.SetContent(content);
-
-                if (!noteWindow.IsVisible)
-                {
-                    noteWindow.Show();
-                }
-                else
-                {
-                    noteWindow.Activate();
-                }
-            });
-
-            onNoteAdded?.Invoke(title, content);
-        }
-        catch (Exception exception)
-        {
-            ClickyWindowsLogger.LogException("NoteOverlayService.ShowNote", exception);
-        }
+            onNoteAdded?.Invoke(note);
+            Present(note);
+        });
     }
 
-    public void UpdateContent(string newContent)
+    public void OpenNote(SavedNote note) => RunOnUiThread(() => Present(note));
+
+    private void Present(SavedNote note)
+    {
+        noteWindow ??= new NoteOverlayWindow(preferences, shownNote => onShowInNotes?.Invoke(shownNote));
+        noteWindow.ShowNote(note);
+    }
+
+    private static void RunOnUiThread(Action action)
     {
         try
         {
-            System.Windows.Application.Current.Dispatcher.Invoke(() =>
-            {
-                if (noteWindow is null)
-                {
-                    return;
-                }
-
-                noteWindow.SetContent(newContent);
-            });
+            System.Windows.Application.Current.Dispatcher.Invoke(action);
         }
         catch (Exception exception)
         {
-            ClickyWindowsLogger.LogException("NoteOverlayService.UpdateContent", exception);
-        }
-    }
-
-    public void CloseNote(bool respectPin = true)
-    {
-        try
-        {
-            System.Windows.Application.Current.Dispatcher.Invoke(() =>
-            {
-                if (noteWindow is null)
-                {
-                    return;
-                }
-
-                if (respectPin && noteWindow.IsPinned)
-                {
-                    return;
-                }
-
-                noteWindow.Hide();
-            });
-        }
-        catch (Exception exception)
-        {
-            ClickyWindowsLogger.LogException("NoteOverlayService.CloseNote", exception);
+            ClickyWindowsLogger.LogException("NoteOverlayService", exception);
         }
     }
 }

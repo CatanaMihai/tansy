@@ -1,14 +1,10 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Windows;
-using WpfColor = System.Windows.Media.Color;
-using WpfBrush = System.Windows.Media.Brush;
-using WpfSolidColorBrush = System.Windows.Media.SolidColorBrush;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Core;
 using Clicky.Windows.Models;
-using Clicky.Windows.Models.Assistant;
+using Clicky.Windows.Services.Overlay;
 
 namespace Clicky.Windows.ViewModels;
 
@@ -35,6 +31,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private bool wakeWordEnabled;
     private string wakeWord;
     private bool continuousConversationEnabled;
+    private const int MaximumMessageCount = 60;
+    private readonly string activeWakeWord;
+    private string savedSettingsFingerprint;
+    private bool hasLiveExchangeEnded;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -46,47 +46,139 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public string RuntimeMode
     {
         get => runtimeMode;
-        set { runtimeMode = value; OnPropertyChanged(); OnPropertyChanged(nameof(IsWorkerMode)); OnPropertyChanged(nameof(IsLocalMode)); }
+        set
+        {
+            runtimeMode = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsClaudeMode));
+            OnPropertyChanged(nameof(IsCodexMode));
+            OnPropertyChanged(nameof(IsWorkerMode));
+            OnPropertyChanged(nameof(IsLocalMode));
+            OnPropertyChanged(nameof(HasUnsavedSettings));
+        }
     }
-    public IReadOnlyList<string> AvailableRuntimeModes { get; } = [SubscriptionOptions.ClaudeRuntimeMode, SubscriptionOptions.CodexRuntimeMode, "worker", "local"];
+    public IReadOnlyList<SettingChoice> RuntimeModeChoices { get; } =
+    [
+        new(SubscriptionOptions.ClaudeRuntimeMode, "Claude subscription"),
+        new(SubscriptionOptions.CodexRuntimeMode, "ChatGPT subscription"),
+        new("local", "Local model (Ollama)"),
+        new("worker", "API keys (Worker)")
+    ];
+    public IReadOnlyList<SettingChoice> ClaudeModelChoices { get; }
+    public IReadOnlyList<SettingChoice> VoiceChoices { get; } =
+    [
+        new("", "Automatic"),
+        new("piper", "Piper"),
+        new("windows", "Windows voice"),
+        new("worker", "ElevenLabs (Worker)")
+    ];
+    public bool IsClaudeMode => RuntimeMode == SubscriptionOptions.ClaudeRuntimeMode;
+    public bool IsCodexMode => RuntimeMode == SubscriptionOptions.CodexRuntimeMode;
     public bool IsWorkerMode => RuntimeMode == "worker";
     public bool IsLocalMode => RuntimeMode == "local";
+    public bool UsesPiperVoice => EditableTtsProvider == "piper";
+    public bool UsesWindowsVoice => EditableTtsProvider is "" or "windows";
 
-    public string EditableWorkerBaseUrl { get => editableWorkerBaseUrl; set { editableWorkerBaseUrl = value; OnPropertyChanged(); } }
-    public string EditableSubscriptionClaudeModel { get => editableSubscriptionClaudeModel; set { editableSubscriptionClaudeModel = value; OnPropertyChanged(); } }
-    public string EditableSubscriptionCodexModel { get => editableSubscriptionCodexModel; set { editableSubscriptionCodexModel = value; OnPropertyChanged(); } }
-    public string EditableOllamaBaseUrl { get => editableOllamaBaseUrl; set { editableOllamaBaseUrl = value; OnPropertyChanged(); } }
-    public string EditableOllamaModel { get => editableOllamaModel; set { editableOllamaModel = value; OnPropertyChanged(); } }
-    public string EditableWhisperExecutablePath { get => editableWhisperExecutablePath; set { editableWhisperExecutablePath = value; OnPropertyChanged(); } }
-    public string EditableWhisperModelPath { get => editableWhisperModelPath; set { editableWhisperModelPath = value; OnPropertyChanged(); } }
-    public string EditableWhisperLanguage { get => editableWhisperLanguage; set { editableWhisperLanguage = value; OnPropertyChanged(); } }
-    public string EditableTtsProvider { get => editableTtsProvider; set { editableTtsProvider = value; OnPropertyChanged(); } }
-    public string EditableLocalTtsVoiceName { get => editableLocalTtsVoiceName; set { editableLocalTtsVoiceName = value; OnPropertyChanged(); } }
-    public string EditablePiperExecutablePath { get => editablePiperExecutablePath; set { editablePiperExecutablePath = value; OnPropertyChanged(); } }
-    public string EditablePiperModelPath { get => editablePiperModelPath; set { editablePiperModelPath = value; OnPropertyChanged(); } }
-    public string EditablePiperSpeakerId { get => editablePiperSpeakerId; set { editablePiperSpeakerId = value; OnPropertyChanged(); } }
+    public string EditableWorkerBaseUrl { get => editableWorkerBaseUrl; set { editableWorkerBaseUrl = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableSubscriptionClaudeModel { get => editableSubscriptionClaudeModel; set { editableSubscriptionClaudeModel = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableSubscriptionCodexModel { get => editableSubscriptionCodexModel; set { editableSubscriptionCodexModel = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableOllamaBaseUrl { get => editableOllamaBaseUrl; set { editableOllamaBaseUrl = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableOllamaModel { get => editableOllamaModel; set { editableOllamaModel = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableWhisperExecutablePath { get => editableWhisperExecutablePath; set { editableWhisperExecutablePath = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableWhisperModelPath { get => editableWhisperModelPath; set { editableWhisperModelPath = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableWhisperLanguage { get => editableWhisperLanguage; set { editableWhisperLanguage = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableTtsProvider { get => editableTtsProvider; set { editableTtsProvider = value; OnPropertyChanged(); OnPropertyChanged(nameof(UsesPiperVoice)); OnPropertyChanged(nameof(UsesWindowsVoice)); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableLocalTtsVoiceName { get => editableLocalTtsVoiceName; set { editableLocalTtsVoiceName = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditablePiperExecutablePath { get => editablePiperExecutablePath; set { editablePiperExecutablePath = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditablePiperModelPath { get => editablePiperModelPath; set { editablePiperModelPath = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditablePiperSpeakerId { get => editablePiperSpeakerId; set { editablePiperSpeakerId = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
     public string WorkerSettingsStatusText { get => workerSettingsStatusText; set { workerSettingsStatusText = value; OnPropertyChanged(); } }
-    public bool WakeWordEnabled { get => wakeWordEnabled; set { wakeWordEnabled = value; OnPropertyChanged(); } }
-    public string WakeWord { get => wakeWord; set { wakeWord = value; OnPropertyChanged(); } }
-    public bool ContinuousConversationEnabled { get => continuousConversationEnabled; set { continuousConversationEnabled = value; OnPropertyChanged(); } }
+    public bool WakeWordEnabled { get => wakeWordEnabled; set { wakeWordEnabled = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string WakeWord { get => wakeWord; set { wakeWord = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public bool ContinuousConversationEnabled { get => continuousConversationEnabled; set { continuousConversationEnabled = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
 
-    // ── Orchestrator state ────────────────────────────────────────────
-    public string VoiceStateLabel => conversationOrchestrator.VoiceState switch
+    // Settings that differ from what is saved. They take effect after a restart.
+    public bool HasUnsavedSettings => Fingerprint(CollectSettings()) != savedSettingsFingerprint;
+
+    // ── Status, in everyday words ─────────────────────────────────────
+    public bool IsRunning => conversationOrchestrator.IsRunning;
+    public string ListeningLabel => IsRunning ? "On" : "Paused";
+    public bool IsBusy => conversationOrchestrator.VoiceState is not (CompanionVoiceState.Idle or CompanionVoiceState.Error or CompanionVoiceState.ConfirmationPending);
+
+    public OverlayVisualState OrbState => conversationOrchestrator.VoiceState switch
     {
-        CompanionVoiceState.Idle => "Ready",
-        CompanionVoiceState.Listening => "Listening",
-        CompanionVoiceState.Processing => "Processing",
-        CompanionVoiceState.Responding => "Responding",
-        CompanionVoiceState.ConfirmationPending => "Awaiting Confirmation",
-        CompanionVoiceState.Executing => "Executing",
-        CompanionVoiceState.Error => "Error",
-        _ => conversationOrchestrator.VoiceState.ToString()
+        CompanionVoiceState.Listening or CompanionVoiceState.ConfirmationPending => OverlayVisualState.Listening,
+        CompanionVoiceState.Processing => OverlayVisualState.Processing,
+        CompanionVoiceState.Responding => OverlayVisualState.Responding,
+        CompanionVoiceState.Executing => OverlayVisualState.Executing,
+        _ => IsRunning ? OverlayVisualState.Standby : OverlayVisualState.Hidden
     };
 
-    public string LastTranscript => conversationOrchestrator.LastTranscript;
-    public string StreamingResponseText => conversationOrchestrator.StreamingResponseText;
-    public string StatusHeadline => conversationOrchestrator.StatusHeadline;
-    public string StatusDetail => conversationOrchestrator.StatusDetail;
+    public string FriendlyStatus => conversationOrchestrator.VoiceState switch
+    {
+        CompanionVoiceState.Listening => "Listening",
+        CompanionVoiceState.Processing => "Thinking",
+        CompanionVoiceState.Responding => "Speaking",
+        CompanionVoiceState.Executing => "Working on it",
+        CompanionVoiceState.ConfirmationPending => "Waiting for your OK",
+        CompanionVoiceState.Error => "Something went wrong",
+        _ => IsRunning ? "Ready when you are" : "Clicky is paused"
+    };
+
+    public string FriendlyStatusDetail => conversationOrchestrator.VoiceState switch
+    {
+        CompanionVoiceState.Listening => "Go ahead. I\u2019ll answer when you stop talking.",
+        CompanionVoiceState.Processing => "Looking at your screen and your question.",
+        CompanionVoiceState.Responding => "Hold Ctrl + Alt to interrupt.",
+        CompanionVoiceState.Executing => "Doing it on your computer now.",
+        CompanionVoiceState.ConfirmationPending => "Say yes or no, or use the buttons below.",
+        CompanionVoiceState.Error => conversationOrchestrator.StatusHeadline,
+        _ when !IsRunning => "Turn on Listening to use your voice. Typing works either way.",
+        _ => activeWakeWord.Length > 0
+            ? $"Say \u201c{char.ToUpperInvariant(activeWakeWord[0])}{activeWakeWord[1..]}\u201d, or hold Ctrl + Alt and talk."
+            : "Hold Ctrl + Alt and talk."
+    };
+
+    // ── Conversation ──────────────────────────────────────────────────
+    public ObservableCollection<ConversationMessage> Messages { get; } = [];
+
+    // The request being worked on, until it joins the conversation above.
+    public string LiveRequest => IsLiveExchangeVisible ? conversationOrchestrator.LastTranscript : "";
+    public string LiveReply => IsLiveExchangeVisible ? conversationOrchestrator.StreamingResponseText : "";
+    public bool HasLiveRequest => LiveRequest.Length > 0;
+    public bool HasLiveReply => LiveReply.Length > 0;
+    public bool IsThinking => HasLiveRequest && !HasLiveReply && !IsConfirmationPending;
+    public bool IsConversationEmpty => Messages.Count == 0 && !HasLiveRequest;
+
+    private bool IsLiveExchangeVisible => !hasLiveExchangeEnded && conversationOrchestrator.VoiceState is
+        CompanionVoiceState.Processing or CompanionVoiceState.Responding or CompanionVoiceState.Executing or CompanionVoiceState.ConfirmationPending;
+
+    private void AddExchange(string request, string reply)
+    {
+        RunOnUiThread(() =>
+        {
+            hasLiveExchangeEnded = true;
+            Messages.Add(new ConversationMessage(request, IsFromUser: true));
+            Messages.Add(new ConversationMessage(reply, IsFromUser: false));
+            while (Messages.Count > MaximumMessageCount)
+            {
+                Messages.RemoveAt(0);
+            }
+            NotifyConversation();
+        });
+    }
+
+    private void NotifyConversation()
+    {
+        OnPropertyChanged(nameof(LiveRequest));
+        OnPropertyChanged(nameof(LiveReply));
+        OnPropertyChanged(nameof(HasLiveRequest));
+        OnPropertyChanged(nameof(HasLiveReply));
+        OnPropertyChanged(nameof(IsThinking));
+        OnPropertyChanged(nameof(IsConversationEmpty));
+    }
+
+    // ── Orchestrator state ────────────────────────────────────────────
     public string RuntimeCapabilitySummary => $"{conversationOrchestrator.RuntimeCapabilityProfile.RuntimeMode} / {conversationOrchestrator.RuntimeCapabilityProfile.QualitySummary}";
     public string AssistantConfidenceSummary => conversationOrchestrator.AssistantConfidenceSummary;
     public string TargetResolutionSummary => conversationOrchestrator.TargetResolutionSummary;
@@ -109,87 +201,43 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public string MicrophoneStatusText => conversationOrchestrator.PermissionSnapshot.MicrophoneStatusText;
     public string ScreenCaptureStatusText => conversationOrchestrator.PermissionSnapshot.ScreenCaptureStatusText;
     public string GlobalShortcutStatusText => conversationOrchestrator.PermissionSnapshot.GlobalShortcutStatusText;
-    public bool NeedsSetup => !conversationOrchestrator.PermissionSnapshot.IsReady;
-    public string StartButtonLabel => conversationOrchestrator.PermissionSnapshot.IsReady ? "Start" : "Check & Start";
-
-    // ── State indicator color ─────────────────────────────────────────
-    public WpfBrush StateIndicatorBrush => conversationOrchestrator.VoiceState switch
-    {
-        CompanionVoiceState.Listening          => new WpfSolidColorBrush(WpfColor.FromRgb(63,  185, 80)),
-        CompanionVoiceState.Processing         => new WpfSolidColorBrush(WpfColor.FromRgb(210, 153, 34)),
-        CompanionVoiceState.Responding         => new WpfSolidColorBrush(WpfColor.FromRgb(56,  139, 253)),
-        CompanionVoiceState.ConfirmationPending=> new WpfSolidColorBrush(WpfColor.FromRgb(240, 136, 62)),
-        CompanionVoiceState.Executing          => new WpfSolidColorBrush(WpfColor.FromRgb(188, 140, 255)),
-        CompanionVoiceState.Error              => new WpfSolidColorBrush(WpfColor.FromRgb(248, 81,  73)),
-        _                                      => new WpfSolidColorBrush(WpfColor.FromRgb(48,  54,  61))
-    };
-
-    // ── Readiness dot colors ──────────────────────────────────────────
-    public WpfBrush MicStatusColor => conversationOrchestrator.PermissionSnapshot.HasMicrophoneAccess
-        ? new WpfSolidColorBrush(WpfColor.FromRgb(63, 185, 80))
-        : new WpfSolidColorBrush(WpfColor.FromRgb(248, 81, 73));
-    public WpfBrush ScreenStatusColor => conversationOrchestrator.PermissionSnapshot.HasScreenCaptureAccess
-        ? new WpfSolidColorBrush(WpfColor.FromRgb(63, 185, 80))
-        : new WpfSolidColorBrush(WpfColor.FromRgb(248, 81, 73));
-    public WpfBrush ShortcutStatusColor => conversationOrchestrator.PermissionSnapshot.HasGlobalShortcutAccess
-        ? new WpfSolidColorBrush(WpfColor.FromRgb(63, 185, 80))
-        : new WpfSolidColorBrush(WpfColor.FromRgb(248, 81, 73));
+    public bool HasMicrophoneAccess => conversationOrchestrator.PermissionSnapshot.HasMicrophoneAccess;
+    public bool HasScreenCaptureAccess => conversationOrchestrator.PermissionSnapshot.HasScreenCaptureAccess;
+    public bool HasGlobalShortcutAccess => conversationOrchestrator.PermissionSnapshot.HasGlobalShortcutAccess;
+    public IReadOnlyList<string> RememberedFacts => conversationOrchestrator.RememberedFacts;
+    public bool HasRememberedFacts => RememberedFacts.Count > 0;
 
     // ── Confirmation panel ────────────────────────────────────────────
-    public Visibility ConfirmationPanelVisibility =>
-        conversationOrchestrator.VoiceState == CompanionVoiceState.ConfirmationPending
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+    public bool IsConfirmationPending => conversationOrchestrator.VoiceState == CompanionVoiceState.ConfirmationPending;
+
+    public string ConfirmationQuestion =>
+        conversationOrchestrator.PendingConfirmation is { Reason.Length: > 0 } confirmation ? confirmation.Reason : "Is it OK to go ahead?";
 
     public string ConfirmationDescription =>
-        conversationOrchestrator.PendingConfirmation is { } c
-            ? $"{c.ActionSummary.Replace("_", " ")} → {c.TargetDescription}"
+        conversationOrchestrator.PendingConfirmation is { } confirmation
+            ? $"{confirmation.ActionSummary.Replace("_", " ")} \u2192 {confirmation.TargetDescription}"
             : "";
 
-    public string ConfirmationReason =>
-        conversationOrchestrator.PendingConfirmation?.Reason ?? "";
+    // ── Notes and appearance ──────────────────────────────────────────
+    public NotesViewModel Notes { get; }
+    public UiPreferences Preferences { get; }
 
-    // ── Tab navigation ────────────────────────────────────────────────
-    private string activeTab = "Home";
-
-    public string ActiveTab
+    public string Appearance
     {
-        get => activeTab;
-        set { activeTab = value; OnPropertyChanged(); OnPropertyChanged(nameof(HomeTabVisibility)); OnPropertyChanged(nameof(NotesTabVisibility)); OnPropertyChanged(nameof(SettingsTabVisibility)); }
+        get => Preferences.Appearance;
+        set { Preferences.Appearance = value; Preferences.Save(); OnPropertyChanged(); }
     }
 
-    public Visibility HomeTabVisibility => activeTab == "Home" ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility NotesTabVisibility => activeTab == "Notes" ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility SettingsTabVisibility => activeTab == "Settings" ? Visibility.Visible : Visibility.Collapsed;
-
-    // ── Saved notes ───────────────────────────────────────────────────
-    public ObservableCollection<SavedNote> SavedNotes { get; } = [];
-
-    public Visibility EmptyNotesVisibility => SavedNotes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-    public void AddNote(string title, string content)
+    public bool StartsListeningOnLaunch
     {
-        System.Windows.Application.Current.Dispatcher.Invoke(() =>
-        {
-            SavedNotes.Insert(0, new SavedNote { Title = title, Content = content });
-            OnPropertyChanged(nameof(EmptyNotesVisibility));
-        });
-    }
-
-    public void DeleteNote(string id)
-    {
-        SavedNote? note = SavedNotes.FirstOrDefault(n => n.Id == id);
-        if (note is not null)
-        {
-            SavedNotes.Remove(note);
-            OnPropertyChanged(nameof(EmptyNotesVisibility));
-        }
+        get => Preferences.StartsListeningOnLaunch;
+        set { Preferences.StartsListeningOnLaunch = value; Preferences.Save(); OnPropertyChanged(); }
     }
 
     // ── Task queue ────────────────────────────────────────────────────
     public ObservableCollection<string> QueuedTaskSummaries { get; } = [];
 
-    public Visibility QueueVisibility => QueuedTaskSummaries.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public bool HasQueuedTasks => QueuedTaskSummaries.Count > 0;
 
     private void SyncQueuedTasks()
     {
@@ -200,27 +248,17 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             {
                 QueuedTaskSummaries.Add(label);
             }
-            OnPropertyChanged(nameof(QueueVisibility));
+            OnPropertyChanged(nameof(HasQueuedTasks));
         });
     }
 
     // ── Typed input ───────────────────────────────────────────────────
     private string typedInput = "";
-    private bool isTypedInputVisible;
-
     public string TypedInput
     {
         get => typedInput;
         set { typedInput = value; OnPropertyChanged(); }
     }
-
-    public bool IsTypedInputVisible
-    {
-        get => isTypedInputVisible;
-        set { isTypedInputVisible = value; OnPropertyChanged(); OnPropertyChanged(nameof(TypedInputVisibility)); }
-    }
-
-    public Visibility TypedInputVisibility => isTypedInputVisible ? Visibility.Visible : Visibility.Collapsed;
 
     public async Task SubmitTypedInputAsync()
     {
@@ -236,17 +274,16 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public ObservableCollection<ActivityLogEntry> ActivityLog { get; } = [];
     public ObservableCollection<string> ExecutionTraceEntries { get; } = [];
 
-    public Visibility EmptyLogVisibility =>
-        ActivityLog.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility EmptyExecutionTraceVisibility =>
-        ExecutionTraceEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
     // ── Constructor ───────────────────────────────────────────────────
     public MainWindowViewModel(
         ConversationOrchestrator initializedConversationOrchestrator,
         RuntimeConfiguration initializedRuntimeConfiguration,
-        WindowsAppSettingsStore initializedWindowsAppSettingsStore)
+        WindowsAppSettingsStore initializedWindowsAppSettingsStore,
+        NotesViewModel initializedNotes,
+        UiPreferences initializedPreferences)
     {
+        Notes = initializedNotes;
+        Preferences = initializedPreferences;
         conversationOrchestrator = initializedConversationOrchestrator;
         runtimeConfiguration = initializedRuntimeConfiguration;
         windowsAppSettingsStore = initializedWindowsAppSettingsStore;
@@ -268,13 +305,32 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         wakeWordEnabled = initializedRuntimeConfiguration.InteractionOptions.WakeWordEnabled;
         wakeWord = initializedRuntimeConfiguration.InteractionOptions.WakeWord;
         continuousConversationEnabled = initializedRuntimeConfiguration.InteractionOptions.ContinuousConversationEnabled;
-        workerSettingsStatusText = $"Source: {initializedConversationOrchestrator.WorkerConfigSourceDescription}";
+        workerSettingsStatusText = "";
+        activeWakeWord = wakeWordEnabled ? wakeWord.Trim() : "";
 
-        conversationOrchestrator.StateChanged += (_, _) =>
+        List<SettingChoice> claudeModels =
+        [
+            new("opus", "Opus, the smartest"),
+            new("sonnet", "Sonnet, lighter on your plan"),
+            new("haiku", "Haiku, the quickest")
+        ];
+        if (claudeModels.All(choice => choice.Value != editableSubscriptionClaudeModel))
         {
+            claudeModels.Add(new SettingChoice(editableSubscriptionClaudeModel, editableSubscriptionClaudeModel));
+        }
+        ClaudeModelChoices = claudeModels;
+        savedSettingsFingerprint = Fingerprint(CollectSettings());
+
+        conversationOrchestrator.StateChanged += (_, _) => RunOnUiThread(() =>
+        {
+            if (conversationOrchestrator.VoiceState is CompanionVoiceState.Idle or CompanionVoiceState.Listening)
+            {
+                hasLiveExchangeEnded = false;
+            }
             SyncExecutionTrace();
             NotifyAllOrchestratorProperties();
-        };
+        });
+        conversationOrchestrator.ExchangeCompleted += AddExchange;
 
         conversationOrchestrator.QueueChanged += (_, _) => SyncQueuedTasks();
 
@@ -285,7 +341,6 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             {
                 ActivityLog.RemoveAt(ActivityLog.Count - 1);
             }
-            OnPropertyChanged(nameof(EmptyLogVisibility));
         };
 
         SyncExecutionTrace();
@@ -296,7 +351,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         string trimmedWorkerBaseUrl = EditableWorkerBaseUrl.Trim();
         string trimmedRuntimeMode = RuntimeMode.Trim().ToLowerInvariant();
 
-        if (!AvailableRuntimeModes.Contains(trimmedRuntimeMode))
+        if (!RuntimeModeChoices.Any(choice => choice.Value == trimmedRuntimeMode))
         {
             WorkerSettingsStatusText = "Runtime mode must be 'claude', 'codex', 'worker' or 'local'.";
             return false;
@@ -323,23 +378,28 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             return false;
         }
 
-        int? parsedPiperSpeakerId = null;
-        string trimmedPiperSpeakerId = EditablePiperSpeakerId.Trim();
-        if (!string.IsNullOrWhiteSpace(trimmedPiperSpeakerId))
+        if (EditablePiperSpeakerId.Trim().Length > 0 && !int.TryParse(EditablePiperSpeakerId.Trim(), out _))
         {
-            if (!int.TryParse(trimmedPiperSpeakerId, out int speakerId))
-            {
-                WorkerSettingsStatusText = "Piper speaker id must be a whole number.";
-                return false;
-            }
-
-            parsedPiperSpeakerId = speakerId;
+            WorkerSettingsStatusText = "Piper speaker must be a whole number.";
+            return false;
         }
 
-        windowsAppSettingsStore.Save(new WindowsAppSettings
+        WindowsAppSettings settings = CollectSettings();
+        windowsAppSettingsStore.Save(settings);
+        savedSettingsFingerprint = Fingerprint(settings);
+        WorkerSettingsStatusText = "";
+        OnPropertyChanged(nameof(HasUnsavedSettings));
+        return true;
+    }
+
+    private WindowsAppSettings CollectSettings()
+    {
+        // Settings without a control here keep the value they had.
+        WindowsAppSettings savedSettings = windowsAppSettingsStore.Load();
+        return new WindowsAppSettings
         {
-            RuntimeMode = trimmedRuntimeMode,
-            WorkerBaseUrl = trimmedWorkerBaseUrl,
+            RuntimeMode = RuntimeMode.Trim().ToLowerInvariant(),
+            WorkerBaseUrl = EditableWorkerBaseUrl.Trim(),
             SubscriptionClaudeModel = EditableSubscriptionClaudeModel.Trim(),
             SubscriptionCodexModel = EditableSubscriptionCodexModel.Trim(),
             OllamaBaseUrl = EditableOllamaBaseUrl.Trim(),
@@ -347,27 +407,35 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             WhisperExecutablePath = EditableWhisperExecutablePath.Trim(),
             WhisperModelPath = EditableWhisperModelPath.Trim(),
             WhisperLanguage = string.IsNullOrWhiteSpace(EditableWhisperLanguage) ? "en" : EditableWhisperLanguage.Trim(),
-            TtsProvider = trimmedTtsProvider,
+            TtsProvider = EditableTtsProvider.Trim().ToLowerInvariant(),
             LocalTtsVoiceName = EditableLocalTtsVoiceName.Trim(),
             PiperExecutablePath = EditablePiperExecutablePath.Trim(),
             PiperModelPath = EditablePiperModelPath.Trim(),
-            PiperSpeakerId = parsedPiperSpeakerId,
+            PiperSpeakerId = int.TryParse(EditablePiperSpeakerId.Trim(), out int speakerId) ? speakerId : null,
+            LifeTrackerApiUrl = savedSettings.LifeTrackerApiUrl,
+            ContinuousTimeoutSeconds = savedSettings.ContinuousTimeoutSeconds,
             WakeWordEnabled = WakeWordEnabled,
             WakeWord = string.IsNullOrWhiteSpace(WakeWord) ? "clicky" : WakeWord.Trim().ToLowerInvariant(),
             ContinuousConversationEnabled = ContinuousConversationEnabled
-        });
-
-        WorkerSettingsStatusText = "Saved. Restart Clicky for changes to take effect.";
-        return true;
+        };
     }
+
+    private static string Fingerprint(WindowsAppSettings settings) => System.Text.Json.JsonSerializer.Serialize(settings);
 
     private void NotifyAllOrchestratorProperties()
     {
-        OnPropertyChanged(nameof(VoiceStateLabel));
-        OnPropertyChanged(nameof(LastTranscript));
-        OnPropertyChanged(nameof(StreamingResponseText));
-        OnPropertyChanged(nameof(StatusHeadline));
-        OnPropertyChanged(nameof(StatusDetail));
+        OnPropertyChanged(nameof(IsRunning));
+        OnPropertyChanged(nameof(ListeningLabel));
+        OnPropertyChanged(nameof(IsBusy));
+        OnPropertyChanged(nameof(OrbState));
+        OnPropertyChanged(nameof(FriendlyStatus));
+        OnPropertyChanged(nameof(FriendlyStatusDetail));
+        OnPropertyChanged(nameof(HasMicrophoneAccess));
+        OnPropertyChanged(nameof(HasScreenCaptureAccess));
+        OnPropertyChanged(nameof(HasGlobalShortcutAccess));
+        OnPropertyChanged(nameof(RememberedFacts));
+        OnPropertyChanged(nameof(HasRememberedFacts));
+        NotifyConversation();
         OnPropertyChanged(nameof(RuntimeCapabilitySummary));
         OnPropertyChanged(nameof(AssistantConfidenceSummary));
         OnPropertyChanged(nameof(TargetResolutionSummary));
@@ -390,18 +458,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(MicrophoneStatusText));
         OnPropertyChanged(nameof(ScreenCaptureStatusText));
         OnPropertyChanged(nameof(GlobalShortcutStatusText));
-        OnPropertyChanged(nameof(NeedsSetup));
-        OnPropertyChanged(nameof(StartButtonLabel));
-        OnPropertyChanged(nameof(StateIndicatorBrush));
-        OnPropertyChanged(nameof(MicStatusColor));
-        OnPropertyChanged(nameof(ScreenStatusColor));
-        OnPropertyChanged(nameof(ShortcutStatusColor));
-        OnPropertyChanged(nameof(ConfirmationPanelVisibility));
+        OnPropertyChanged(nameof(IsConfirmationPending));
+        OnPropertyChanged(nameof(ConfirmationQuestion));
         OnPropertyChanged(nameof(ConfirmationDescription));
-        OnPropertyChanged(nameof(ConfirmationReason));
         OnPropertyChanged(nameof(WorkerBaseUrl));
         OnPropertyChanged(nameof(WorkerConfigSourceDescription));
-        OnPropertyChanged(nameof(EmptyExecutionTraceVisibility));
     }
 
     private void SyncExecutionTrace()
@@ -413,6 +474,23 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         }
     }
 
+    private static void RunOnUiThread(Action action)
+    {
+        System.Windows.Threading.Dispatcher? dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            dispatcher.InvokeAsync(action);
+        }
+    }
+
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 }
+
+public sealed record SettingChoice(string Value, string Label);
+
+public sealed record ConversationMessage(string Text, bool IsFromUser);

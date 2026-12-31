@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Clicky.Windows.Configuration;
 using Clicky.Windows.Contracts;
@@ -30,6 +31,8 @@ public sealed class ConversationOrchestrator
     private readonly IMemoryStore memoryStore;
     private readonly IIntentGateService intentGateService;
     private readonly IContextWindowPolicy contextWindowPolicy;
+    private readonly IReadingContextService readingContextService;
+    private readonly bool usesSubscriptionPlanner;
     private readonly RuntimeCapabilityProfile runtimeCapabilityProfile;
     private readonly List<ConversationHistoryEntry> conversationHistory = [];
     private readonly SemaphoreSlim interactionLock = new(1, 1);
@@ -62,14 +65,24 @@ public sealed class ConversationOrchestrator
     private CancellationTokenSource? continuousModeCts;
     private bool isContinuousConversationRunning;
     private bool stopPhraseRequested;
+    private int consecutiveNoiseOnlyTurnCount;
+    private const int MaximumNoiseOnlyTurns = 2;
+
+    // Whisper commonly produces these from background noise.
+    private static readonly string[] NoiseOnlyTranscripts = ["", "you", "thank you", "thanks", "thanks for watching", "bye", "um", "uh", "hmm"];
     private bool isSpeechPlaybackActive;
-    private bool isListeningAudioDucked;
-    private SystemVolumeInfo? duckedSystemVolumeSnapshot;
+    private Task pushToTalkHoldTask = Task.CompletedTask;
+    private readonly IMediaSessionService mediaSessionService;
     private static readonly string[] StopPhrases = ["clicky stop", "stop listening", "cancel that", "stop clicky"];
 
     public event EventHandler? StateChanged;
     public event EventHandler<ActivityLogEntry>? ActivityLogged;
     public event EventHandler? QueueChanged;
+    // Raised with what the user meant and what Clicky answered.
+    public event Action<string, string>? ExchangeCompleted;
+
+    public bool IsRunning => hasStarted;
+    public IReadOnlyList<string> RememberedFacts => assistantMemorySnapshot.LongTermMemory.RememberedFacts.ToList();
 
     public CompanionVoiceState VoiceState { get; private set; } = CompanionVoiceState.Idle;
     public string LastTranscript { get; private set; } = "Press Ctrl + Alt to talk to Clicky.";
@@ -133,10 +146,13 @@ public sealed class ConversationOrchestrator
         IDesktopStateService initializedDesktopStateService,
         IDesktopActionExecutor initializedDesktopActionExecutor,
         ISystemControlService initializedSystemControlService,
+        IMediaSessionService initializedMediaSessionService,
         ISpeechUnderstandingService initializedSpeechUnderstandingService,
         IMemoryStore initializedMemoryStore,
         IIntentGateService initializedIntentGateService,
         IContextWindowPolicy initializedContextWindowPolicy,
+        IReadingContextService initializedReadingContextService,
+        bool initializedUsesSubscriptionPlanner,
         RuntimeCapabilityProfile initializedRuntimeCapabilityProfile,
         IWakeWordService? initializedWakeWordService,
         AssistantInteractionOptions initializedInteractionOptions,
@@ -156,11 +172,14 @@ public sealed class ConversationOrchestrator
         desktopStateService = initializedDesktopStateService;
         desktopActionExecutor = initializedDesktopActionExecutor;
         systemControlService = initializedSystemControlService;
+        mediaSessionService = initializedMediaSessionService;
         speechUnderstandingService = initializedSpeechUnderstandingService;
         memoryStore = initializedMemoryStore;
         intentGateService = initializedIntentGateService;
         contextWindowPolicy = initializedContextWindowPolicy;
+        readingContextService = initializedReadingContextService;
         runtimeCapabilityProfile = initializedRuntimeCapabilityProfile;
+        usesSubscriptionPlanner = initializedUsesSubscriptionPlanner;
         wakeWordService = initializedWakeWordService;
         interactionOptions = initializedInteractionOptions;
         ConfiguredWorkerBaseUrl = configuredWorkerBaseUrl;
@@ -230,6 +249,8 @@ public sealed class ConversationOrchestrator
         stopPhraseRequested = true;
         continuousModeCts?.Cancel();
         activeInteractionCancellationTokenSource?.Cancel();
+        RestoreSystemAudioAfterListening();
+        await mediaSessionService.ReleaseHeldPlaybackAsync(shouldResume: true);
 
         // Drain and reset the task queue.
         queueCts.Cancel();
@@ -350,11 +371,8 @@ public sealed class ConversationOrchestrator
             return;
         }
 
-        // Check for cancel intent — drain the queue immediately.
-        if (text.Contains("cancel", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("stop", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("nevermind", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("forget it", StringComparison.OrdinalIgnoreCase))
+        // Only a bare "stop" cancels. Questions such as "what is a stop codon" must get through.
+        if (text.Trim().TrimEnd('.', '!').ToLowerInvariant() is "cancel" or "stop" or "nevermind" or "never mind" or "forget it")
         {
             queueCts.Cancel();
             queuedInputLabels.Clear();
@@ -432,141 +450,7 @@ public sealed class ConversationOrchestrator
             AppendExecutionTrace($"typed input locked: {text}");
             NotifyStateChanged();
 
-            IReadOnlyList<CompanionScreenCapture> screenCaptures = await screenCaptureService.CaptureAllScreensAsync(cancellationToken);
-            AppendExecutionTrace($"captured {screenCaptures.Count} display image(s)");
-
-            DesktopObservation observation = await desktopStateService.CaptureObservationAsync(
-                speechUnderstandingResult.LikelyMentionedApps,
-                screenCaptures,
-                assistantMemorySnapshot.CurrentTaskMemory,
-                lastExecutionSummary,
-                cancellationToken);
-            AppendExecutionTrace("captured desktop and ui observation");
-
-            TaskMemory planningTaskMemory = BuildPlanningTaskMemory(speechUnderstandingResult, observation);
-            ContextWindowSnapshot contextWindowSnapshot = contextWindowPolicy.Build(
-                speechUnderstandingResult,
-                observation,
-                planningTaskMemory,
-                assistantMemorySnapshot.LongTermMemory,
-                assistantMemorySnapshot.SessionTurns,
-                conversationHistory,
-                isContinuousConversationRunning);
-            TokenSavingModeSummary = contextWindowSnapshot.TokenSavingSummary;
-            ContextWindowModeSummary = $"{contextWindowSnapshot.ContextWindowMode} (typed input)";
-
-            StatusHeadline = "Planning actions...";
-            StatusDetail = "Clicky is deciding what to do.";
-            CloudPlannerModeSummary = runtimeCapabilityProfile.RuntimeMode != "local" ? "fast planner" : "local planner";
-            NotifyStateChanged();
-
-            DesktopObservation planningObservation = CreatePlanningObservation(observation, contextWindowSnapshot.SelectedScreenCaptures);
-            AssistantPlanResponse planResponse = await desktopPlanningClient.PlanActionsAsync(
-                new DesktopPlanningRequest
-                {
-                    TranscriptText = text,
-                    RawTranscriptText = text,
-                    TranscriptConfidence = 1.0,
-                    InterpretedIntentSummary = $"typed: {text}",
-                    ConversationSummary = contextWindowSnapshot.ConversationSummary,
-                    ContextWindowMode = contextWindowSnapshot.ContextWindowMode,
-                    ScreenSelectionMode = contextWindowSnapshot.ScreenSelectionMode,
-                    TokenSavingModeEnabled = contextWindowSnapshot.TokenSavingModeEnabled,
-                    ReusedTaskContext = contextWindowSnapshot.ReusedTaskContext,
-                    Observation = planningObservation,
-                    ConversationHistory = contextWindowSnapshot.ConversationHistory,
-                    TaskMemory = planningTaskMemory,
-                    LongTermMemory = contextWindowSnapshot.LongTermMemory,
-                    RecentTurns = contextWindowSnapshot.RecentTurns,
-                    RuntimeCapabilityProfile = runtimeCapabilityProfile,
-                    Model = SelectedModel,
-                    PlannerMode = "fast_planner"
-                },
-                onNarrationUpdate: update =>
-                {
-                    VoiceState = CompanionVoiceState.Responding;
-                    StreamingResponseText = update.FullText;
-                    NotifyStateChanged();
-                },
-                cancellationToken);
-
-            TargetResolutionSummary = BuildTargetResolutionSummary(planResponse);
-            SetCurrentExecutionTarget(planResponse.Plan);
-            AppendExecutionTrace($"planner produced {planResponse.Plan.Actions.Count} action(s)");
-            NotifyStateChanged();
-
-            if (ShouldRequireConfirmation(planResponse, speechUnderstandingResult)
-                && !await RequestConfirmationAsync(planResponse, speechUnderstandingResult.Confidence, cancellationToken))
-            {
-                LogActivity("action cancelled by user", false);
-                await FinishTurnAsync(
-                    speechUnderstandingResult,
-                    screenCaptures,
-                    "okay, i won't do that.",
-                    false,
-                    DesktopActionPlan.Empty,
-                    "user cancelled the requested action.",
-                    cancellationToken);
-                return;
-            }
-
-            if (planResponse.Plan.Actions.Count > 0)
-            {
-                VoiceState = CompanionVoiceState.Executing;
-                StatusHeadline = "Executing...";
-                StatusDetail = $"Running {planResponse.Plan.Actions.Count} action(s).";
-                NotifyStateChanged();
-
-                PointInstruction? executionCursorPoint = ResolveExecutionCursorPoint(planResponse, planResponse.Plan);
-                if (executionCursorPoint?.HasCoordinate == true)
-                {
-                    await overlayPointerService.ShowExecutingAtAsync(executionCursorPoint, screenCaptures, cancellationToken);
-                    await Task.Delay(CompanionTravelDelayMilliseconds, cancellationToken);
-                }
-                else
-                {
-                    await overlayPointerService.ShowExecutingAsync(cancellationToken);
-                }
-
-                DesktopExecutionResult executionResult = await desktopActionExecutor.ExecutePlanAsync(
-                    planResponse.Plan,
-                    observation,
-                    cancellationToken);
-                AppendExecutionTraceRange(executionResult.CompletedActionSummaries);
-                UpdateCurrentInteractionState(executionResult, planResponse.Plan);
-                LastVerificationSummary = executionResult.VerificationSummary;
-
-                string executionSpokenText = !string.IsNullOrWhiteSpace(executionResult.SpokenOutcome)
-                    ? executionResult.SpokenOutcome
-                    : planResponse.SpokenResponse;
-
-                await FinishTurnAsync(
-                    speechUnderstandingResult,
-                    screenCaptures,
-                    executionSpokenText,
-                    executionResult.WasSuccessful,
-                    planResponse.Plan,
-                    executionResult.VerificationSummary,
-                    cancellationToken);
-                return;
-            }
-
-            PointInstruction? pointInstruction = planResponse.PointInstruction is null
-                ? null
-                : PointInstructionParser.Parse(planResponse.PointInstruction);
-            if (pointInstruction?.HasCoordinate == true)
-            {
-                await overlayPointerService.PointToAsync(pointInstruction, screenCaptures, cancellationToken);
-            }
-
-            await FinishTurnAsync(
-                speechUnderstandingResult,
-                screenCaptures,
-                string.IsNullOrWhiteSpace(planResponse.SpokenResponse) ? "done." : planResponse.SpokenResponse,
-                true,
-                planResponse.Plan,
-                planResponse.ResolvedContextSummary,
-                cancellationToken);
+            await AnswerRequestAsync(speechUnderstandingResult, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -580,6 +464,7 @@ public sealed class ConversationOrchestrator
             LastTranscript = exception.Message;
             StatusHeadline = "Clicky encountered an error with the typed input.";
             NotifyStateChanged();
+            await ApologizeForFailureAsync(exception);
         }
         finally
         {
@@ -602,8 +487,8 @@ public sealed class ConversationOrchestrator
                 StatusDetail = "Getting ready to hear your confirmation.";
                 NotifyStateChanged();
                 await overlayPointerService.ShowProcessingAsync(confirmationListeningCts.Token);
+                SilenceComputerForListening();
                 await transcriptionProvider.StartStreamingSessionAsync(confirmationListeningCts.Token);
-                DuckSystemAudioForListening();
                 LastTranscript = "Say 'yes' to confirm or 'no' to cancel...";
                 StatusHeadline = "Listening for confirmation...";
                 StatusDetail = "Say 'yes' to confirm or 'no' to cancel.";
@@ -631,6 +516,8 @@ public sealed class ConversationOrchestrator
         if (!isContinuousConversationRunning)
         {
             wakeWordService?.Pause();
+            SilenceComputerForListening();
+            pushToTalkHoldTask = mediaSessionService.HoldPlaybackAsync(CancellationToken.None);
         }
 
         try
@@ -657,8 +544,8 @@ public sealed class ConversationOrchestrator
             NotifyStateChanged();
 
             await overlayPointerService.ShowProcessingAsync(activeInteractionCancellationTokenSource.Token);
+            SilenceComputerForListening();
             await transcriptionProvider.StartStreamingSessionAsync(activeInteractionCancellationTokenSource.Token);
-            DuckSystemAudioForListening();
 
             VoiceState = CompanionVoiceState.Processing;
             LastTranscript = "Listening...";
@@ -671,6 +558,8 @@ public sealed class ConversationOrchestrator
         {
             ClickyWindowsLogger.LogException("HandlePushToTalkPressed", exception);
             RestoreSystemAudioAfterListening();
+            await pushToTalkHoldTask;
+            await mediaSessionService.ReleaseHeldPlaybackAsync(shouldResume: true);
             VoiceState = CompanionVoiceState.Error;
             LastTranscript = exception.Message;
             StatusHeadline = "Clicky could not start listening.";
@@ -726,265 +615,20 @@ public sealed class ConversationOrchestrator
                 return;
             }
 
+            // In hands-free mode, coughs and typing should not get a spoken reply.
+            if (isContinuousConversationRunning && NoiseOnlyTranscripts.Contains(speechUnderstandingResult.NormalizedTranscript))
+            {
+                consecutiveNoiseOnlyTurnCount += 1;
+                return;
+            }
+
             if (speechUnderstandingResult.IsLowConfidence)
             {
                 await HandleLowConfidenceTranscriptAsync(speechUnderstandingResult, cancellationToken);
                 return;
             }
 
-            IReadOnlyList<CompanionScreenCapture> screenCaptures = await screenCaptureService.CaptureAllScreensAsync(cancellationToken);
-            if (screenCaptures.Count == 0)
-            {
-                throw new InvalidOperationException("Clicky could not capture any displays on Windows.");
-            }
-            AppendExecutionTrace($"captured {screenCaptures.Count} display image(s)");
-
-            DesktopObservation observation = await desktopStateService.CaptureObservationAsync(
-                speechUnderstandingResult.LikelyMentionedApps,
-                screenCaptures,
-                assistantMemorySnapshot.CurrentTaskMemory,
-                lastExecutionSummary,
-                cancellationToken);
-            AppendExecutionTrace("captured desktop and ui observation");
-            TaskMemory planningTaskMemory = BuildPlanningTaskMemory(speechUnderstandingResult, observation);
-            ContextWindowSnapshot contextWindowSnapshot = contextWindowPolicy.Build(
-                speechUnderstandingResult,
-                observation,
-                planningTaskMemory,
-                assistantMemorySnapshot.LongTermMemory,
-                assistantMemorySnapshot.SessionTurns,
-                conversationHistory,
-                isContinuousConversationRunning);
-            TokenSavingModeSummary = contextWindowSnapshot.TokenSavingSummary;
-            ContextWindowModeSummary = $"{contextWindowSnapshot.ContextWindowMode} ({(contextWindowSnapshot.ReusedTaskContext ? "reused task context" : "fresh task context")})";
-
-            IntentGateDecision intentGateDecision = await intentGateService.EvaluateAsync(
-                speechUnderstandingResult,
-                observation,
-                planningTaskMemory,
-                assistantMemorySnapshot.LongTermMemory,
-                isContinuousConversationRunning,
-                cancellationToken);
-            TokenSavingModeSummary = intentGateDecision.TokenSavingSummary;
-            ContextWindowModeSummary = $"{intentGateDecision.ContextWindowMode} ({(contextWindowSnapshot.ReusedTaskContext ? "reused task context" : "fresh task context")})";
-            AppendExecutionTrace(intentGateDecision.GatingSummary);
-            UpdateConnectorAvailability(intentGateDecision);
-
-            if (intentGateDecision.ShouldSkipAnthropic && intentGateDecision.LocalActionPlan.Actions.Count == 0)
-            {
-                VoiceState = CompanionVoiceState.Responding;
-                CloudPlannerModeSummary = "anthropic skipped";
-                TargetResolutionSummary = intentGateDecision.GatingSummary;
-                NotifyStateChanged();
-
-                await FinishTurnAsync(
-                    speechUnderstandingResult,
-                    screenCaptures,
-                    intentGateDecision.LocalOnlyResponse ?? "i'm here when you need me.",
-                    true,
-                    DesktopActionPlan.Empty,
-                    intentGateDecision.GatingSummary,
-                    cancellationToken);
-                return;
-            }
-
-            StatusHeadline = "Planning actions...";
-            StatusDetail = "Clicky is deciding what to do.";
-            CloudPlannerModeSummary = intentGateDecision.ShouldSkipAnthropic
-                ? "local shortcut planner"
-                : runtimeCapabilityProfile.RuntimeMode != "local"
-                    ? "fast planner"
-                    : "local planner";
-            LatencyStatusSummary = $"planning after {activeInteractionStopwatch?.ElapsedMilliseconds ?? 0} ms.";
-            NotifyStateChanged();
-
-            AssistantPlanResponse planResponse;
-            if (intentGateDecision.ShouldSkipAnthropic)
-            {
-                planResponse = new AssistantPlanResponse
-                {
-                    SpokenResponse = intentGateDecision.LocalOnlyResponse ?? "working on that.",
-                    Plan = intentGateDecision.LocalActionPlan,
-                    NeedsConfirmation = false,
-                    InterpretedUserGoal = speechUnderstandingResult.InterpretedIntentSummary,
-                    ResolvedContextSummary = intentGateDecision.GatingSummary,
-                    TargetResolutionConfidence = Math.Max(0.8, speechUnderstandingResult.Confidence)
-                };
-            }
-            else
-            {
-                DesktopObservation planningObservation = CreatePlanningObservation(observation, contextWindowSnapshot.SelectedScreenCaptures);
-                planResponse = await desktopPlanningClient.PlanActionsAsync(
-                    new DesktopPlanningRequest
-                    {
-                        TranscriptText = speechUnderstandingResult.NormalizedTranscript,
-                        RawTranscriptText = speechUnderstandingResult.RawTranscript,
-                        TranscriptConfidence = speechUnderstandingResult.Confidence,
-                        InterpretedIntentSummary = speechUnderstandingResult.InterpretedIntentSummary,
-                        ConversationSummary = contextWindowSnapshot.ConversationSummary,
-                        ContextWindowMode = contextWindowSnapshot.ContextWindowMode,
-                        ScreenSelectionMode = contextWindowSnapshot.ScreenSelectionMode,
-                        TokenSavingModeEnabled = contextWindowSnapshot.TokenSavingModeEnabled,
-                        ReusedTaskContext = contextWindowSnapshot.ReusedTaskContext,
-                        Observation = planningObservation,
-                        ConversationHistory = contextWindowSnapshot.ConversationHistory,
-                        TaskMemory = planningTaskMemory,
-                        LongTermMemory = contextWindowSnapshot.LongTermMemory,
-                        RecentTurns = contextWindowSnapshot.RecentTurns,
-                        RuntimeCapabilityProfile = runtimeCapabilityProfile,
-                        Model = SelectedModel,
-                        PlannerMode = "fast_planner"
-                    },
-                    onNarrationUpdate: update =>
-                    {
-                        VoiceState = CompanionVoiceState.Responding;
-                        StreamingResponseText = update.FullText;
-                        NotifyStateChanged();
-                    },
-                    cancellationToken);
-            }
-
-            TargetResolutionSummary = BuildTargetResolutionSummary(planResponse);
-            SetCurrentExecutionTarget(planResponse.Plan);
-            AppendExecutionTrace($"planner produced {planResponse.Plan.Actions.Count} action(s)");
-            NotifyStateChanged();
-
-            if (ShouldRequireConfirmation(planResponse, speechUnderstandingResult))
-            {
-                bool approved = await RequestConfirmationAsync(planResponse, speechUnderstandingResult.Confidence, cancellationToken);
-                if (!approved)
-                {
-                    string deniedResponse = "okay, i won't do that.";
-                    LogActivity("action cancelled by user", false);
-                    await FinishTurnAsync(
-                        speechUnderstandingResult,
-                        screenCaptures,
-                        deniedResponse,
-                        false,
-                        DesktopActionPlan.Empty,
-                        "user cancelled the requested action.",
-                        cancellationToken);
-                    return;
-                }
-            }
-
-            if (planResponse.Plan.Actions.Count > 0)
-            {
-                VoiceState = CompanionVoiceState.Executing;
-                StatusHeadline = "Executing...";
-                StatusDetail = $"Running {planResponse.Plan.Actions.Count} action(s).";
-                LatencyStatusSummary = $"executing after {activeInteractionStopwatch?.ElapsedMilliseconds ?? 0} ms.";
-                NotifyStateChanged();
-                PointInstruction? executionCursorPoint = ResolveExecutionCursorPoint(planResponse, planResponse.Plan);
-                if (executionCursorPoint?.HasCoordinate == true)
-                {
-                    await overlayPointerService.ShowExecutingAtAsync(executionCursorPoint, screenCaptures, cancellationToken);
-                    AppendExecutionTrace($"execution cursor moved to {executionCursorPoint.PixelX:0},{executionCursorPoint.PixelY:0}");
-                    // Let the companion cursor visibly travel to the target before
-                    // the underlying action fires, so execution never looks instant.
-                    await Task.Delay(CompanionTravelDelayMilliseconds, cancellationToken);
-                }
-                else
-                {
-                    await overlayPointerService.ShowExecutingAsync(cancellationToken);
-                }
-
-                DesktopExecutionResult executionResult = await desktopActionExecutor.ExecutePlanAsync(
-                    planResponse.Plan,
-                    observation,
-                    cancellationToken);
-                AppendExecutionTraceRange(executionResult.CompletedActionSummaries);
-                UpdateCurrentInteractionState(executionResult, planResponse.Plan);
-
-                DesktopObservation refreshedObservation = await desktopStateService.CaptureObservationAsync(
-                    speechUnderstandingResult.LikelyMentionedApps,
-                    screenCaptures,
-                    planningTaskMemory,
-                    executionResult.SpokenOutcome,
-                    cancellationToken);
-
-                (bool wasVerified, string verificationSummary) = VerifyExecution(planResponse.Plan, refreshedObservation, executionResult);
-                executionResult = new DesktopExecutionResult
-                {
-                    WasSuccessful = executionResult.WasSuccessful && wasVerified,
-                    SpokenOutcome = executionResult.SpokenOutcome,
-                    FailedActionType = executionResult.FailedActionType,
-                    FailureReason = executionResult.FailureReason,
-                    NeedsRepair = executionResult.NeedsRepair || !wasVerified,
-                    VerificationSummary = verificationSummary,
-                    CompletedActionSummaries = executionResult.CompletedActionSummaries,
-                    CurrentTargetApp = executionResult.CurrentTargetApp,
-                    CurrentWorkflowName = executionResult.CurrentWorkflowName,
-                    CurrentUiTarget = executionResult.CurrentUiTarget
-                };
-                LastVerificationSummary = verificationSummary;
-
-                if (!executionResult.WasSuccessful && executionResult.NeedsRepair)
-                {
-                    executionResult = await TryRepairAsync(
-                        speechUnderstandingResult,
-                        planResponse,
-                        screenCaptures,
-                        planningTaskMemory,
-                        cancellationToken);
-                    AppendExecutionTraceRange(executionResult.CompletedActionSummaries);
-                    UpdateCurrentInteractionState(executionResult, planResponse.Plan);
-                    LastVerificationSummary = executionResult.VerificationSummary;
-                }
-
-                // Prefer the executor's spoken outcome: it reflects what ACTUALLY
-                // happened (which app/session was controlled, any fallback), so it
-                // stays truthful even when the planner guessed differently. Executor
-                // outcomes are written to sound natural. Fall back to the planner's
-                // reply only when the executor produced none.
-                string executionSpokenText = !string.IsNullOrWhiteSpace(executionResult.SpokenOutcome)
-                    ? executionResult.SpokenOutcome
-                    : planResponse.SpokenResponse;
-
-                await FinishTurnAsync(
-                    speechUnderstandingResult,
-                    screenCaptures,
-                    executionSpokenText,
-                    executionResult.WasSuccessful,
-                    planResponse.Plan,
-                    executionResult.VerificationSummary,
-                    cancellationToken);
-                return;
-            }
-
-            string spokenResponse = string.IsNullOrWhiteSpace(planResponse.SpokenResponse)
-                ? "i'm not confident enough to act on that yet."
-                : planResponse.SpokenResponse;
-
-            PointInstruction pointInstruction = planResponse.PointInstruction is not null
-                ? PointInstructionParser.Parse(planResponse.PointInstruction)
-                : PointInstructionParser.Parse(spokenResponse);
-
-            if (string.IsNullOrWhiteSpace(pointInstruction.SpokenText))
-            {
-                pointInstruction = new PointInstruction
-                {
-                    SpokenText = spokenResponse,
-                    ElementLabel = pointInstruction.ElementLabel,
-                    ScreenNumber = pointInstruction.ScreenNumber,
-                    PixelX = pointInstruction.PixelX,
-                    PixelY = pointInstruction.PixelY
-                };
-            }
-
-            if (pointInstruction.HasCoordinate)
-            {
-                await overlayPointerService.PointToAsync(pointInstruction, screenCaptures, cancellationToken);
-            }
-
-            await FinishTurnAsync(
-                speechUnderstandingResult,
-                screenCaptures,
-                pointInstruction.SpokenText,
-                true,
-                planResponse.Plan,
-                planResponse.ResolvedContextSummary,
-                cancellationToken);
+            await AnswerRequestAsync(speechUnderstandingResult, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -1004,6 +648,7 @@ public sealed class ConversationOrchestrator
             StatusHeadline = "Clicky hit a Windows-side error.";
             StatusDetail = $"See log: {ClickyWindowsLogger.LogFilePath}";
             NotifyStateChanged();
+            await ApologizeForFailureAsync(exception);
         }
         finally
         {
@@ -1015,14 +660,364 @@ public sealed class ConversationOrchestrator
 
             // Resume the wake recognizer after a plain push-to-talk turn. In
             // continuous mode the conversation driver owns pause/resume instead.
-            if (!isContinuousConversationRunning && hasStarted)
+            if (!isContinuousConversationRunning)
             {
-                wakeWordService?.Resume();
+                await pushToTalkHoldTask;
+                await mediaSessionService.ReleaseHeldPlaybackAsync(shouldResume: true);
+                if (hasStarted)
+                {
+                    wakeWordService?.Resume();
+                }
             }
 
             // Signal any awaiting continuous-conversation driver that this turn is done.
             turnCompletionSource?.TrySetResult();
         }
+    }
+
+    // Everything after the words are known, shared by voice and typed requests.
+    private async Task AnswerRequestAsync(SpeechUnderstandingResult speechUnderstandingResult, CancellationToken cancellationToken)
+    {
+        StreamingSpeech streamingSpeech = new(sentences => SpeakSentencesSafelyAsync(sentences, cancellationToken));
+        try
+        {
+            await AnswerRequestAsync(speechUnderstandingResult, streamingSpeech, cancellationToken);
+        }
+        finally
+        {
+            streamingSpeech.Abandon();
+        }
+    }
+
+    private async Task AnswerRequestAsync(
+        SpeechUnderstandingResult speechUnderstandingResult,
+        StreamingSpeech streamingSpeech,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<CompanionScreenCapture> screenCaptures = await screenCaptureService.CaptureAllScreensAsync(cancellationToken);
+        if (screenCaptures.Count == 0)
+        {
+            throw new InvalidOperationException("Clicky could not capture any displays on Windows.");
+        }
+        AppendExecutionTrace($"captured {screenCaptures.Count} display image(s)");
+
+        DesktopObservation observation = await desktopStateService.CaptureObservationAsync(
+            speechUnderstandingResult.LikelyMentionedApps,
+            screenCaptures,
+            assistantMemorySnapshot.CurrentTaskMemory,
+            lastExecutionSummary,
+            cancellationToken);
+        AppendExecutionTrace("captured desktop and ui observation");
+        TaskMemory planningTaskMemory = BuildPlanningTaskMemory(speechUnderstandingResult, observation);
+        ContextWindowSnapshot contextWindowSnapshot = contextWindowPolicy.Build(
+            speechUnderstandingResult,
+            observation,
+            planningTaskMemory,
+            assistantMemorySnapshot.LongTermMemory,
+            assistantMemorySnapshot.SessionTurns,
+            conversationHistory,
+            isContinuousConversationRunning);
+        TokenSavingModeSummary = contextWindowSnapshot.TokenSavingSummary;
+        ContextWindowModeSummary = $"{contextWindowSnapshot.ContextWindowMode} ({(contextWindowSnapshot.ReusedTaskContext ? "reused task context" : "fresh task context")})";
+
+        IntentGateDecision intentGateDecision = await intentGateService.EvaluateAsync(
+            speechUnderstandingResult,
+            observation,
+            planningTaskMemory,
+            assistantMemorySnapshot.LongTermMemory,
+            isContinuousConversationRunning,
+            cancellationToken);
+        TokenSavingModeSummary = intentGateDecision.TokenSavingSummary;
+        ContextWindowModeSummary = $"{intentGateDecision.ContextWindowMode} ({(contextWindowSnapshot.ReusedTaskContext ? "reused task context" : "fresh task context")})";
+        AppendExecutionTrace(intentGateDecision.GatingSummary);
+        UpdateConnectorAvailability(intentGateDecision);
+
+        if (intentGateDecision.ShouldSkipAnthropic && intentGateDecision.LocalActionPlan.Actions.Count == 0)
+        {
+            VoiceState = CompanionVoiceState.Responding;
+            CloudPlannerModeSummary = "anthropic skipped";
+            TargetResolutionSummary = intentGateDecision.GatingSummary;
+            NotifyStateChanged();
+
+            await FinishTurnAsync(
+                speechUnderstandingResult,
+                screenCaptures,
+                intentGateDecision.LocalOnlyResponse ?? "i'm here when you need me.",
+                true,
+                DesktopActionPlan.Empty,
+                intentGateDecision.GatingSummary,
+                cancellationToken);
+            return;
+        }
+
+        StatusHeadline = "Planning actions...";
+        StatusDetail = "Clicky is deciding what to do.";
+        CloudPlannerModeSummary = intentGateDecision.ShouldSkipAnthropic
+            ? "local shortcut planner"
+            : runtimeCapabilityProfile.RuntimeMode != "local"
+                ? "fast planner"
+                : "local planner";
+        LatencyStatusSummary = $"planning after {activeInteractionStopwatch?.ElapsedMilliseconds ?? 0} ms.";
+        NotifyStateChanged();
+
+        AssistantPlanResponse planResponse;
+        if (intentGateDecision.ShouldSkipAnthropic)
+        {
+            planResponse = new AssistantPlanResponse
+            {
+                SpokenResponse = intentGateDecision.LocalOnlyResponse ?? "working on that.",
+                Plan = intentGateDecision.LocalActionPlan,
+                NeedsConfirmation = false,
+                InterpretedUserGoal = speechUnderstandingResult.InterpretedIntentSummary,
+                ResolvedContextSummary = intentGateDecision.GatingSummary,
+                TargetResolutionConfidence = Math.Max(0.8, speechUnderstandingResult.Confidence)
+            };
+        }
+        else
+        {
+            ReadingContext? reading = usesSubscriptionPlanner
+                ? await readingContextService.CaptureAsync(observation, cancellationToken)
+                : null;
+            DesktopObservation planningObservation = CreatePlanningObservation(observation, contextWindowSnapshot.SelectedScreenCaptures, reading);
+            planResponse = await desktopPlanningClient.PlanActionsAsync(
+                new DesktopPlanningRequest
+                {
+                    TranscriptText = speechUnderstandingResult.NormalizedTranscript,
+                    RawTranscriptText = speechUnderstandingResult.RawTranscript,
+                    TranscriptConfidence = speechUnderstandingResult.Confidence,
+                    InterpretedIntentSummary = speechUnderstandingResult.InterpretedIntentSummary,
+                    ConversationSummary = contextWindowSnapshot.ConversationSummary,
+                    ContextWindowMode = contextWindowSnapshot.ContextWindowMode,
+                    ScreenSelectionMode = contextWindowSnapshot.ScreenSelectionMode,
+                    TokenSavingModeEnabled = contextWindowSnapshot.TokenSavingModeEnabled,
+                    ReusedTaskContext = contextWindowSnapshot.ReusedTaskContext,
+                    Observation = planningObservation,
+                    ConversationHistory = contextWindowSnapshot.ConversationHistory,
+                    TaskMemory = planningTaskMemory,
+                    LongTermMemory = contextWindowSnapshot.LongTermMemory,
+                    RecentTurns = contextWindowSnapshot.RecentTurns,
+                    RuntimeCapabilityProfile = runtimeCapabilityProfile,
+                    Model = SelectedModel,
+                    PlannerMode = "fast_planner"
+                },
+                onNarrationUpdate: update =>
+                {
+                    if (update.IsSearchingWeb)
+                    {
+                        streamingSpeech.SayWhileWaiting("Let me look that up.");
+                        return;
+                    }
+
+                    VoiceState = CompanionVoiceState.Responding;
+                    StreamingResponseText = update.FullText;
+                    if (update.CanBeSpokenNow)
+                    {
+                        streamingSpeech.Update(update.FullText);
+                    }
+
+                    NotifyStateChanged();
+                },
+                cancellationToken);
+        }
+
+        // Holding the shortcut is deliberate, so only hands-free listening can overhear something.
+        if (planResponse.ShouldIgnore && isContinuousConversationRunning)
+        {
+            ClickyWindowsLogger.Log("ConversationOrchestrator: ignored speech that was not meant for Clicky.");
+            consecutiveNoiseOnlyTurnCount += 1;
+            VoiceState = CompanionVoiceState.Idle;
+            StatusHeadline = "That didn't sound like it was for me.";
+            NotifyStateChanged();
+            return;
+        }
+
+        consecutiveNoiseOnlyTurnCount = 0;
+        UpdateRememberedFacts(planResponse);
+
+        TargetResolutionSummary = BuildTargetResolutionSummary(planResponse);
+        SetCurrentExecutionTarget(planResponse.Plan);
+        AppendExecutionTrace($"planner produced {planResponse.Plan.Actions.Count} action(s)");
+        NotifyStateChanged();
+
+        if (ShouldRequireConfirmation(planResponse, speechUnderstandingResult))
+        {
+            bool approved = await RequestConfirmationAsync(planResponse, speechUnderstandingResult.Confidence, cancellationToken);
+            if (!approved)
+            {
+                string deniedResponse = usesSubscriptionPlanner ? "Okay, I won't." : "okay, i won't do that.";
+                LogActivity("action cancelled by user", false);
+                await FinishTurnAsync(
+                    speechUnderstandingResult,
+                    screenCaptures,
+                    deniedResponse,
+                    false,
+                    DesktopActionPlan.Empty,
+                    "user cancelled the requested action.",
+                    cancellationToken);
+                return;
+            }
+        }
+
+        if (planResponse.Plan.Actions.Count > 0)
+        {
+            VoiceState = CompanionVoiceState.Executing;
+            StatusHeadline = "Executing...";
+            StatusDetail = $"Running {planResponse.Plan.Actions.Count} action(s).";
+            LatencyStatusSummary = $"executing after {activeInteractionStopwatch?.ElapsedMilliseconds ?? 0} ms.";
+            NotifyStateChanged();
+            PointInstruction? executionCursorPoint = ResolveExecutionCursorPoint(planResponse, planResponse.Plan);
+            if (executionCursorPoint?.HasCoordinate == true)
+            {
+                await overlayPointerService.ShowExecutingAtAsync(executionCursorPoint, screenCaptures, cancellationToken);
+                AppendExecutionTrace($"execution cursor moved to {executionCursorPoint.PixelX:0},{executionCursorPoint.PixelY:0}");
+                // Let the companion cursor visibly travel to the target before
+                // the underlying action fires, so execution never looks instant.
+                await Task.Delay(CompanionTravelDelayMilliseconds, cancellationToken);
+            }
+            else
+            {
+                await overlayPointerService.ShowExecutingAsync(cancellationToken);
+            }
+
+            if (planResponse.NeedsAnotherLook)
+            {
+                streamingSpeech.SayWhileWaiting(planResponse.SpokenResponse);
+            }
+
+            await ReleaseHeldPlaybackForPlanAsync(planResponse.Plan, cancellationToken);
+            DesktopExecutionResult executionResult = await desktopActionExecutor.ExecutePlanAsync(
+                planResponse.Plan,
+                observation,
+                cancellationToken);
+            AppendExecutionTraceRange(executionResult.CompletedActionSummaries);
+            UpdateCurrentInteractionState(executionResult, planResponse.Plan);
+
+            DesktopObservation refreshedObservation = await desktopStateService.CaptureObservationAsync(
+                speechUnderstandingResult.LikelyMentionedApps,
+                screenCaptures,
+                planningTaskMemory,
+                executionResult.SpokenOutcome,
+                cancellationToken);
+
+            (bool wasVerified, string verificationSummary) = VerifyExecution(planResponse.Plan, refreshedObservation, executionResult);
+
+            // Apps can take a few seconds to show a window. Wait before calling it a failure,
+            // which would open the app a second time.
+            bool isWaitingForWindow = planResponse.Plan.Actions.Any(action =>
+                action.ActionType is DesktopActionType.open_app or DesktopActionType.focus_window);
+            for (int attempt = 0; attempt < 5 && isWaitingForWindow && executionResult.WasSuccessful && !wasVerified; attempt += 1)
+            {
+                await Task.Delay(700, cancellationToken);
+                refreshedObservation = await desktopStateService.CaptureObservationAsync(
+                    speechUnderstandingResult.LikelyMentionedApps,
+                    screenCaptures,
+                    planningTaskMemory,
+                    executionResult.SpokenOutcome,
+                    cancellationToken);
+                (wasVerified, verificationSummary) = VerifyExecution(planResponse.Plan, refreshedObservation, executionResult);
+            }
+            executionResult = new DesktopExecutionResult
+            {
+                WasSuccessful = executionResult.WasSuccessful && wasVerified,
+                SpokenOutcome = executionResult.SpokenOutcome,
+                FailedActionType = executionResult.FailedActionType,
+                FailureReason = executionResult.FailureReason,
+                NeedsRepair = executionResult.NeedsRepair || !wasVerified,
+                VerificationSummary = verificationSummary,
+                CompletedActionSummaries = executionResult.CompletedActionSummaries,
+                CurrentTargetApp = executionResult.CurrentTargetApp,
+                CurrentWorkflowName = executionResult.CurrentWorkflowName,
+                CurrentUiTarget = executionResult.CurrentUiTarget
+            };
+            LastVerificationSummary = verificationSummary;
+
+            bool wasRepaired = !executionResult.WasSuccessful && executionResult.NeedsRepair;
+            if (usesSubscriptionPlanner && !intentGateDecision.ShouldSkipAnthropic && (planResponse.NeedsAnotherLook || wasRepaired))
+            {
+                wasRepaired = true;
+                (planResponse, executionResult) = await ContinueTaskAsync(
+                    speechUnderstandingResult,
+                    planResponse,
+                    executionResult,
+                    planningTaskMemory,
+                    streamingSpeech,
+                    cancellationToken);
+                LastVerificationSummary = executionResult.VerificationSummary;
+            }
+            else if (wasRepaired)
+            {
+                executionResult = await TryRepairAsync(
+                    speechUnderstandingResult,
+                    planResponse,
+                    verificationSummary,
+                    planningTaskMemory,
+                    cancellationToken);
+                AppendExecutionTraceRange(executionResult.CompletedActionSummaries);
+                UpdateCurrentInteractionState(executionResult, planResponse.Plan);
+                LastVerificationSummary = executionResult.VerificationSummary;
+            }
+
+            // Prefer the executor's spoken outcome: it reflects what ACTUALLY
+            // happened (which app/session was controlled, any fallback), so it
+            // stays truthful even when the planner guessed differently. Executor
+            // outcomes are written to sound natural. Fall back to the planner's
+            // reply only when the executor produced none.
+            // The subscription assistant writes its reply to be said once the actions have
+            // worked, so only a failure needs the executor's own words.
+            // After a repair, SpokenOutcome already holds the reply for the second attempt.
+            bool useAssistantReply = usesSubscriptionPlanner
+                && !wasRepaired
+                && executionResult.WasSuccessful
+                && !string.IsNullOrWhiteSpace(planResponse.SpokenResponse);
+            string executionSpokenText = !useAssistantReply && !string.IsNullOrWhiteSpace(executionResult.SpokenOutcome)
+                ? executionResult.SpokenOutcome
+                : planResponse.SpokenResponse;
+
+            await FinishTurnAsync(
+                speechUnderstandingResult,
+                screenCaptures,
+                executionSpokenText,
+                executionResult.WasSuccessful,
+                planResponse.Plan,
+                executionResult.VerificationSummary,
+                cancellationToken,
+                planResponse,
+                pointInstruction: null,
+                streamingSpeech);
+            return;
+        }
+
+        string spokenResponse = string.IsNullOrWhiteSpace(planResponse.SpokenResponse)
+            ? usesSubscriptionPlanner ? "Sorry, I didn't catch that." : "i'm not confident enough to act on that yet."
+            : planResponse.SpokenResponse;
+
+        PointInstruction pointInstruction = planResponse.PointInstruction is not null
+            ? PointInstructionParser.Parse(planResponse.PointInstruction)
+            : PointInstructionParser.Parse(spokenResponse);
+
+        if (string.IsNullOrWhiteSpace(pointInstruction.SpokenText))
+        {
+            pointInstruction = new PointInstruction
+            {
+                SpokenText = spokenResponse,
+                ElementLabel = pointInstruction.ElementLabel,
+                ScreenNumber = pointInstruction.ScreenNumber,
+                PixelX = pointInstruction.PixelX,
+                PixelY = pointInstruction.PixelY
+            };
+        }
+
+        await FinishTurnAsync(
+            speechUnderstandingResult,
+            screenCaptures,
+            pointInstruction.SpokenText,
+            true,
+            planResponse.Plan,
+            planResponse.ResolvedContextSummary,
+            cancellationToken,
+            planResponse,
+            pointInstruction,
+            streamingSpeech);
     }
 
     private async Task HandleConfirmationReleaseAsync()
@@ -1032,7 +1027,7 @@ public sealed class ConversationOrchestrator
             FinalTranscriptResult finalTranscriptResult = await transcriptionProvider.StopStreamingSessionAsync(confirmationListeningCts!.Token);
             RestoreSystemAudioAfterListening();
             string answer = finalTranscriptResult.Text.ToLowerInvariant().Trim();
-            confirmationApproved = answer.Contains("yes") || answer.Contains("yeah") || answer.Contains("yep") || answer.Contains("confirm") || answer.Contains("do it");
+            confirmationApproved = SoundsLikeYes(answer) && !SoundsLikeNo(answer);
             LastTranscript = finalTranscriptResult.Text;
             NotifyStateChanged();
             if (confirmationSemaphore.CurrentCount == 0)
@@ -1063,7 +1058,7 @@ public sealed class ConversationOrchestrator
     {
         string clarificationPrompt = speechUnderstandingResult.Alternatives.Count > 0
             ? $"i'm not fully sure i heard that right. did you mean: {string.Join(" or ", speechUnderstandingResult.Alternatives)}?"
-            : "i'm not confident i understood that. please say it again a little more clearly.";
+            : "Sorry, I didn't catch that.";
 
         VoiceState = CompanionVoiceState.Responding;
         TargetResolutionSummary = "low confidence transcript; no action executed.";
@@ -1108,8 +1103,9 @@ public sealed class ConversationOrchestrator
         StatusDetail = $"{actionSummary} - {PendingConfirmation.Reason}";
         NotifyStateChanged();
 
-        string confirmationPrompt =
-            $"should i {actionSummary.Replace("_", " ")} on {targetDescription}? just say yes or no.";
+        string confirmationPrompt = usesSubscriptionPlanner
+            ? string.IsNullOrWhiteSpace(planResponse.ConfirmationReason) ? "Just to check, shall I go ahead with that?" : planResponse.ConfirmationReason
+            : $"should i {actionSummary.Replace("_", " ")} on {targetDescription}? just say yes or no.";
         await SpeakSafelyAsync(confirmationPrompt, cancellationToken);
 
         // Automatically listen for a spoken "yes"/"no" — no key press needed. The UI
@@ -1143,6 +1139,7 @@ public sealed class ConversationOrchestrator
             try
             {
                 await overlayPointerService.ShowListeningAsync(cancellationToken);
+                SilenceComputerForListening();
                 await transcriptionProvider.StartStreamingSessionAsync(cancellationToken);
                 bool gotSpeech = await WaitForUtteranceEndAsync(cancellationToken, cancellationToken);
 
@@ -1167,14 +1164,18 @@ public sealed class ConversationOrchestrator
                 ClickyWindowsLogger.LogException("ConversationOrchestrator.ListenForSpokenConfirmationAsync", exception);
                 return;
             }
+            finally
+            {
+                RestoreSystemAudioAfterListening();
+            }
 
             if (cancellationToken.IsCancellationRequested)
             {
                 return;
             }
 
-            bool saidNo = answer.Contains("no") || answer.Contains("don't") || answer.Contains("cancel") || answer.Contains("nope") || answer.Contains("stop");
-            bool saidYes = answer.Contains("yes") || answer.Contains("yeah") || answer.Contains("yep") || answer.Contains("confirm") || answer.Contains("do it") || answer.Contains("go ahead") || answer.Contains("sure") || answer.Contains("please do");
+            bool saidNo = SoundsLikeNo(answer);
+            bool saidYes = SoundsLikeYes(answer);
 
             if (saidYes || saidNo)
             {
@@ -1191,14 +1192,185 @@ public sealed class ConversationOrchestrator
         }
     }
 
+    // Whole words only, so that "yes, do it now" does not count as "no".
+    private static bool SoundsLikeYes(string answer) =>
+        Regex.IsMatch(answer, @"\b(yes|yeah|yep|yup|confirm|do it|go ahead|sure|please do|ok|okay)\b");
+
+    private static bool SoundsLikeNo(string answer) =>
+        Regex.IsMatch(answer, @"\b(no|nope|nah|don't|do not|cancel|stop|not)\b");
+
+    private void UpdateRememberedFacts(AssistantPlanResponse planResponse)
+    {
+        const int MaximumRememberedFacts = 60;
+        LongTermMemory longTermMemory = assistantMemorySnapshot.LongTermMemory;
+        longTermMemory.RememberedFacts = longTermMemory.RememberedFacts
+            .Where(fact => !planResponse.FactsToForget.Contains(fact, StringComparer.OrdinalIgnoreCase))
+            .Concat(planResponse.FactsToRemember.Where(fact => !string.IsNullOrWhiteSpace(fact)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .TakeLast(MaximumRememberedFacts)
+            .ToList();
+    }
+
+    // Keeps looking at the screen and acting until the request is really done. One plan made from
+    // the first screenshot cannot know what the next page looks like.
+    private async Task<(AssistantPlanResponse PlanResponse, DesktopExecutionResult ExecutionResult)> ContinueTaskAsync(
+        SpeechUnderstandingResult speechUnderstandingResult,
+        AssistantPlanResponse planResponse,
+        DesktopExecutionResult executionResult,
+        TaskMemory planningTaskMemory,
+        StreamingSpeech streamingSpeech,
+        CancellationToken cancellationToken)
+    {
+        const int MaximumLooks = 7;
+        // Pages and apps need a moment to show the result of a click.
+        TimeSpan settlingTime = TimeSpan.FromMilliseconds(1300);
+        List<string> stepsSoFar = [];
+
+        for (int look = 1; look <= MaximumLooks; look += 1)
+        {
+            string attemptedActions = string.Join(", then ", planResponse.Plan.Actions.Select(DescribeAction));
+            stepsSoFar.Add(executionResult.WasSuccessful
+                ? $"{stepsSoFar.Count + 1}. {attemptedActions}"
+                : $"{stepsSoFar.Count + 1}. {attemptedActions}. This failed: {executionResult.FailureReason ?? executionResult.VerificationSummary}");
+            bool isLastLook = look == MaximumLooks;
+            await Task.Delay(settlingTime, cancellationToken);
+
+            IReadOnlyList<CompanionScreenCapture> screenCaptures = await screenCaptureService.CaptureAllScreensAsync(cancellationToken);
+            DesktopObservation observation = await desktopStateService.CaptureObservationAsync(
+                speechUnderstandingResult.LikelyMentionedApps,
+                screenCaptures,
+                planningTaskMemory,
+                executionResult.SpokenOutcome,
+                cancellationToken);
+            ContextWindowSnapshot contextWindowSnapshot = contextWindowPolicy.Build(
+                speechUnderstandingResult,
+                observation,
+                planningTaskMemory,
+                assistantMemorySnapshot.LongTermMemory,
+                assistantMemorySnapshot.SessionTurns,
+                conversationHistory,
+                isContinuousConversationRunning);
+            StatusHeadline = "Checking how that went...";
+            NotifyStateChanged();
+
+            AssistantPlanResponse nextPlanResponse = await desktopPlanningClient.PlanActionsAsync(
+                new DesktopPlanningRequest
+                {
+                    TranscriptText = speechUnderstandingResult.NormalizedTranscript,
+                    RawTranscriptText = speechUnderstandingResult.RawTranscript,
+                    TranscriptConfidence = speechUnderstandingResult.Confidence,
+                    InterpretedIntentSummary = planResponse.InterpretedUserGoal,
+                    ConversationSummary = contextWindowSnapshot.ConversationSummary,
+                    ContextWindowMode = contextWindowSnapshot.ContextWindowMode,
+                    ScreenSelectionMode = contextWindowSnapshot.ScreenSelectionMode,
+                    TokenSavingModeEnabled = contextWindowSnapshot.TokenSavingModeEnabled,
+                    ReusedTaskContext = contextWindowSnapshot.ReusedTaskContext,
+                    Observation = CreatePlanningObservation(
+                        observation,
+                        screenCaptures,
+                        await readingContextService.CaptureAsync(observation, cancellationToken)),
+                    StepsSoFar = string.Join(Environment.NewLine, stepsSoFar)
+                        + (isLastLook ? Environment.NewLine + "There are no steps left. Use no actions, and say honestly how far you got." : ""),
+                    ConversationHistory = contextWindowSnapshot.ConversationHistory,
+                    TaskMemory = planningTaskMemory,
+                    LongTermMemory = contextWindowSnapshot.LongTermMemory,
+                    RecentTurns = contextWindowSnapshot.RecentTurns,
+                    RuntimeCapabilityProfile = runtimeCapabilityProfile,
+                    Model = SelectedModel,
+                    PlannerMode = "fast_planner"
+                },
+                _ => { },
+                cancellationToken);
+            UpdateRememberedFacts(nextPlanResponse);
+            planResponse = nextPlanResponse;
+            AppendExecutionTrace($"look {look}: {nextPlanResponse.Plan.Actions.Count} more action(s)");
+
+            if (isLastLook || planResponse.Plan.Actions.Count == 0)
+            {
+                return (planResponse, BuildContinuedResult(planResponse.SpokenResponse, true, "checked the screen after acting."));
+            }
+
+            if (ShouldRequireConfirmation(planResponse, speechUnderstandingResult)
+                && !await RequestConfirmationAsync(planResponse, speechUnderstandingResult.Confidence, cancellationToken))
+            {
+                return (planResponse, BuildContinuedResult("Okay, I won't.", false, "user cancelled the next step."));
+            }
+
+            if (planResponse.NeedsAnotherLook)
+            {
+                streamingSpeech.SayWhileWaiting(planResponse.SpokenResponse);
+            }
+
+            SetCurrentExecutionTarget(planResponse.Plan);
+            VoiceState = CompanionVoiceState.Executing;
+            NotifyStateChanged();
+            PointInstruction? cursorPoint = ResolveExecutionCursorPoint(planResponse, planResponse.Plan);
+            if (cursorPoint?.HasCoordinate == true)
+            {
+                await overlayPointerService.ShowExecutingAtAsync(cursorPoint, screenCaptures, cancellationToken);
+                await Task.Delay(CompanionTravelDelayMilliseconds, cancellationToken);
+            }
+
+            await ReleaseHeldPlaybackForPlanAsync(planResponse.Plan, cancellationToken);
+            executionResult = await desktopActionExecutor.ExecutePlanAsync(planResponse.Plan, observation, cancellationToken);
+            AppendExecutionTraceRange(executionResult.CompletedActionSummaries);
+            UpdateCurrentInteractionState(executionResult, planResponse.Plan);
+
+            if (executionResult.WasSuccessful && !planResponse.NeedsAnotherLook)
+            {
+                return (planResponse, BuildContinuedResult(planResponse.SpokenResponse, true, executionResult.VerificationSummary));
+            }
+        }
+
+        // The last look always returns above.
+        throw new InvalidOperationException("The task ended without a final reply.");
+    }
+
+    private static DesktopExecutionResult BuildContinuedResult(string spokenOutcome, bool wasSuccessful, string verificationSummary) => new()
+    {
+        WasSuccessful = wasSuccessful,
+        SpokenOutcome = spokenOutcome,
+        VerificationSummary = verificationSummary,
+        CompletedActionSummaries = []
+    };
+
+    private static string DescribeAction(DesktopAction action)
+    {
+        string position = action.CoordinateX is null ? "" : $"at {action.CoordinateX:0},{action.CoordinateY:0}";
+        string keys = string.Join("+", action.Keys ?? []);
+        return Regex.Replace(
+            $"{action.ActionType} {action.Target?.AppName} {action.Target?.ElementName} {position} {action.Query} {action.Text} {action.Url} {keys}",
+            @"\s+",
+            " ").Trim();
+    }
+
+    // Next, previous and pause act on what was playing before Clicky paused it to listen.
+    private async Task ReleaseHeldPlaybackForPlanAsync(DesktopActionPlan plan, CancellationToken cancellationToken)
+    {
+        bool startsSomethingNew = plan.Actions.Any(action =>
+            action.ActionType is DesktopActionType.play_media_query or DesktopActionType.browser_open_youtube_video);
+        bool controlsCurrentMedia = plan.Actions.Any(action =>
+            action.ActionType is DesktopActionType.media_play_pause or DesktopActionType.media_next or DesktopActionType.media_previous);
+        if (startsSomethingNew || controlsCurrentMedia)
+        {
+            await mediaSessionService.ReleaseHeldPlaybackAsync(shouldResume: !startsSomethingNew);
+            await Task.Delay(controlsCurrentMedia ? 400 : 0, cancellationToken);
+        }
+    }
+
     private async Task<DesktopExecutionResult> TryRepairAsync(
         SpeechUnderstandingResult speechUnderstandingResult,
         AssistantPlanResponse originalPlanResponse,
-        IReadOnlyList<CompanionScreenCapture> screenCaptures,
+        string failureReason,
         TaskMemory planningTaskMemory,
         CancellationToken cancellationToken)
     {
-        ClickyWindowsLogger.Log("ConversationOrchestrator: attempting plan repair.");
+        ClickyWindowsLogger.Log($"ConversationOrchestrator: attempting plan repair after: {failureReason}");
+
+        // The first attempt may have changed the screen, so the planner needs to see it as it is now.
+        IReadOnlyList<CompanionScreenCapture> screenCaptures = await screenCaptureService.CaptureAllScreensAsync(cancellationToken);
+        string attemptedActions = string.Join(", ", originalPlanResponse.Plan.Actions.Select(action =>
+            $"{action.ActionType} {action.Target?.AppName} {action.Query ?? action.Text}".Trim()));
 
         DesktopObservation refreshedObservation = await desktopStateService.CaptureObservationAsync(
             speechUnderstandingResult.LikelyMentionedApps,
@@ -1221,13 +1393,17 @@ public sealed class ConversationOrchestrator
                 TranscriptText = speechUnderstandingResult.NormalizedTranscript,
                 RawTranscriptText = speechUnderstandingResult.RawTranscript,
                 TranscriptConfidence = speechUnderstandingResult.Confidence,
-                InterpretedIntentSummary = $"repair requested after: {originalPlanResponse.ResolvedContextSummary}",
+                InterpretedIntentSummary = $"a first attempt failed. tried: {attemptedActions}. problem: {failureReason}",
                 ConversationSummary = contextWindowSnapshot.ConversationSummary,
                 ContextWindowMode = "repair_" + contextWindowSnapshot.ContextWindowMode,
                 ScreenSelectionMode = contextWindowSnapshot.ScreenSelectionMode,
                 TokenSavingModeEnabled = contextWindowSnapshot.TokenSavingModeEnabled,
                 ReusedTaskContext = contextWindowSnapshot.ReusedTaskContext,
-                Observation = CreatePlanningObservation(refreshedObservation, contextWindowSnapshot.SelectedScreenCaptures),
+                Observation = CreatePlanningObservation(
+                    refreshedObservation,
+                    contextWindowSnapshot.SelectedScreenCaptures,
+                    usesSubscriptionPlanner ? await readingContextService.CaptureAsync(refreshedObservation, cancellationToken) : null),
+                FailedAttemptSummary = $"You tried: {attemptedActions}. What went wrong: {failureReason}",
                 ConversationHistory = contextWindowSnapshot.ConversationHistory,
                 TaskMemory = planningTaskMemory,
                 LongTermMemory = contextWindowSnapshot.LongTermMemory,
@@ -1251,6 +1427,18 @@ public sealed class ConversationOrchestrator
                 WasSuccessful = false,
                 SpokenOutcome = repairedPlanResponse.SpokenResponse,
                 VerificationSummary = "repair planner could not produce a safer plan.",
+                CompletedActionSummaries = []
+            };
+        }
+
+        if (ShouldRequireConfirmation(repairedPlanResponse, speechUnderstandingResult)
+            && !await RequestConfirmationAsync(repairedPlanResponse, speechUnderstandingResult.Confidence, cancellationToken))
+        {
+            return new DesktopExecutionResult
+            {
+                WasSuccessful = false,
+                SpokenOutcome = "Okay, I won't.",
+                VerificationSummary = "user cancelled the second attempt.",
                 CompletedActionSummaries = []
             };
         }
@@ -1279,7 +1467,9 @@ public sealed class ConversationOrchestrator
         return new DesktopExecutionResult
         {
             WasSuccessful = repairedExecutionResult.WasSuccessful && wasVerified,
-            SpokenOutcome = repairedExecutionResult.SpokenOutcome,
+            SpokenOutcome = usesSubscriptionPlanner && repairedExecutionResult.WasSuccessful
+                ? repairedPlanResponse.SpokenResponse
+                : repairedExecutionResult.SpokenOutcome,
             FailedActionType = repairedExecutionResult.FailedActionType,
             FailureReason = repairedExecutionResult.FailureReason,
             NeedsRepair = false,
@@ -1298,7 +1488,10 @@ public sealed class ConversationOrchestrator
         bool wasSuccessful,
         DesktopActionPlan desktopActionPlan,
         string verificationSummary,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AssistantPlanResponse? planResponse = null,
+        PointInstruction? pointInstruction = null,
+        StreamingSpeech? streamingSpeech = null)
     {
         lastExecutionSummary = verificationSummary;
         StreamingResponseText = spokenResponse;
@@ -1314,10 +1507,28 @@ public sealed class ConversationOrchestrator
         NotifyStateChanged();
 
         await overlayPointerService.ShowResponseTextAsync(spokenResponse, cancellationToken);
-        await SpeakSafelyAsync(spokenResponse, cancellationToken);
+        if (pointInstruction?.HasCoordinate == true)
+        {
+            await overlayPointerService.PointToAsync(pointInstruction, screenCaptures, cancellationToken);
+        }
+
+        if (planResponse is not null && wasSuccessful && !string.IsNullOrWhiteSpace(planResponse.NoteContent))
+        {
+            noteOverlayService?.ShowNote(planResponse.NoteTitle, planResponse.NoteContent);
+        }
+
+        if (streamingSpeech?.HasStarted == true)
+        {
+            await streamingSpeech.FinishAsync(spokenResponse);
+        }
+        else
+        {
+            await SpeakSafelyAsync(spokenResponse, cancellationToken);
+        }
 
         // Auto-show explanatory responses as a persistent floating note so they don't disappear.
-        bool isExplanation = desktopActionPlan.Actions.Count == 0 && spokenResponse.Length > 60
+        // The subscription assistant decides for itself when a note helps.
+        bool isExplanation = !usesSubscriptionPlanner && desktopActionPlan.Actions.Count == 0 && spokenResponse.Length > 60
             && !string.Equals(spokenResponse, "done.", StringComparison.OrdinalIgnoreCase);
         if (isExplanation)
         {
@@ -1325,7 +1536,11 @@ public sealed class ConversationOrchestrator
         }
 
         UpdateMemory(speechUnderstandingResult, spokenResponse, wasSuccessful, desktopActionPlan, screenCaptures, verificationSummary);
-        AddToHistory(speechUnderstandingResult.NormalizedTranscript, spokenResponse);
+        // Keeping the corrected request stops a misheard word from confusing later turns.
+        string understoodRequest = usesSubscriptionPlanner ? planResponse?.InterpretedUserGoal ?? "" : "";
+        AddToHistory(
+            string.IsNullOrWhiteSpace(understoodRequest) ? speechUnderstandingResult.NormalizedTranscript : understoodRequest,
+            spokenResponse);
         LogActivity(spokenResponse, wasSuccessful);
 
         VoiceState = CompanionVoiceState.Idle;
@@ -1687,8 +1902,10 @@ public sealed class ConversationOrchestrator
                 return true;
             }
 
-            verificationNote = "i could not verify that the visible browser target changed after the click.";
-            return false;
+            // Many clicks change nothing in the title, such as a quiz answer. Treating that as a
+            // failure made Clicky click again, which could undo the first click.
+            verificationNote = "clicked, although the browser title did not change.";
+            return true;
         }
 
         verificationNote = desktopAction.SuccessCheck
@@ -1717,6 +1934,17 @@ public sealed class ConversationOrchestrator
         if (assistantPlanResponse.Plan.Actions.Count == 0)
         {
             return false;
+        }
+
+        if (usesSubscriptionPlanner)
+        {
+            // It asks before anything that sends, deletes, or buys. A click can do any of those,
+            // so its judgement comes before the action type.
+            return assistantPlanResponse.NeedsConfirmation
+                || assistantPlanResponse.Plan.Actions.Any(action =>
+                    action.ActionType == DesktopActionType.press_keys
+                    && !IsSafeShortcutAction(action)
+                    && !IsEditingShortcut(action));
         }
 
         // Safe auto-run policy (plan: "Safe auto-run"): if every action in the plan
@@ -1802,6 +2030,42 @@ public sealed class ConversationOrchestrator
         }
     }
 
+    private async Task SpeakSentencesSafelyAsync(IAsyncEnumerable<string> sentences, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await speechPlaybackClient.SpeakSentencesAsync(sentences, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            ClickyWindowsLogger.Log("ConversationOrchestrator.SpeakSentencesSafelyAsync: playback cancelled.");
+        }
+        catch (Exception exception)
+        {
+            ClickyWindowsLogger.LogException("ConversationOrchestrator.SpeakSentencesSafelyAsync", exception);
+            StatusHeadline = "Voice playback failed, but the response text is still available.";
+            StatusDetail = exception.Message;
+            NotifyStateChanged();
+        }
+    }
+
+    // Without this a failed turn just went quiet, and it looked as if Clicky had not listened.
+    private Task ApologizeForFailureAsync(Exception exception)
+    {
+        string apology = exception switch
+        {
+            TimeoutException => "Sorry, that took too long and I gave up. Could you try again?",
+            _ when exception.Message.Contains("limit", StringComparison.OrdinalIgnoreCase)
+                && exception.Message.Contains("could not answer", StringComparison.OrdinalIgnoreCase) =>
+                "It looks like you've reached your Claude usage limit, so I can't answer until it resets.",
+            _ when exception.Message.Contains("login", StringComparison.OrdinalIgnoreCase)
+                || exception.Message.Contains("not installed", StringComparison.OrdinalIgnoreCase) =>
+                "I can't reach Claude at the moment. You may need to sign in to Claude Code again.",
+            _ => "Sorry, something went wrong on my side. Could you try that again?"
+        };
+        return SpeakSafelyAsync(apology, CancellationToken.None);
+    }
+
     private void AddToHistory(string userText, string assistantText)
     {
         conversationHistory.Add(new ConversationHistoryEntry
@@ -1814,6 +2078,8 @@ public sealed class ConversationOrchestrator
         {
             conversationHistory.RemoveAt(0);
         }
+
+        ExchangeCompleted?.Invoke(userText, assistantText);
     }
 
     private void LogActivity(string description, bool wasSuccessful)
@@ -1847,11 +2113,19 @@ public sealed class ConversationOrchestrator
     private void HandleSpeechPlaybackStarted(object? sender, EventArgs e)
     {
         isSpeechPlaybackActive = true;
+        if (wakeWordService is not null)
+        {
+            wakeWordService.IsAssistantSpeaking = true;
+        }
     }
 
     private void HandleSpeechPlaybackCompleted(object? sender, EventArgs e)
     {
         isSpeechPlaybackActive = false;
+        if (wakeWordService is not null)
+        {
+            wakeWordService.IsAssistantSpeaking = false;
+        }
     }
 
     private async Task<bool> InterruptAssistantSpeechIfActiveAsync()
@@ -1875,43 +2149,10 @@ public sealed class ConversationOrchestrator
         }
     }
 
-    private void DuckSystemAudioForListening()
-    {
-        if (isListeningAudioDucked)
-        {
-            return;
-        }
+    // Anything coming out of the speakers would be transcribed as if the user had said it.
+    private void SilenceComputerForListening() => systemControlService.MuteForListening();
 
-        SystemVolumeInfo currentVolume = systemControlService.GetCurrentVolume();
-        duckedSystemVolumeSnapshot = currentVolume;
-
-        if (currentVolume.IsMuted || currentVolume.VolumePercent <= 18)
-        {
-            return;
-        }
-
-        int duckedVolume = Math.Max(12, (int)Math.Round(currentVolume.VolumePercent * 0.35));
-        if (duckedVolume >= currentVolume.VolumePercent)
-        {
-            return;
-        }
-
-        systemControlService.SetVolume(duckedVolume);
-        isListeningAudioDucked = true;
-    }
-
-    private void RestoreSystemAudioAfterListening()
-    {
-        if (!isListeningAudioDucked || duckedSystemVolumeSnapshot is null)
-        {
-            return;
-        }
-
-        systemControlService.SetVolume(duckedSystemVolumeSnapshot.VolumePercent);
-        systemControlService.SetMute(duckedSystemVolumeSnapshot.IsMuted);
-        duckedSystemVolumeSnapshot = null;
-        isListeningAudioDucked = false;
-    }
+    private void RestoreSystemAudioAfterListening() => systemControlService.RestoreAfterListening();
 
     private void ReleaseInteractionLockIfHeld()
     {
@@ -1953,11 +2194,14 @@ public sealed class ConversationOrchestrator
     {
         isContinuousConversationRunning = true;
         stopPhraseRequested = false;
+        consecutiveNoiseOnlyTurnCount = 0;
         continuousModeCts = new CancellationTokenSource();
 
         // The wake recognizer and the full transcription pipeline both want the
         // microphone — pause wake detection for the duration of the conversation.
         wakeWordService?.Pause();
+        SilenceComputerForListening();
+        Task holdPlaybackTask = mediaSessionService.HoldPlaybackAsync(CancellationToken.None);
 
         try
         {
@@ -1966,8 +2210,10 @@ public sealed class ConversationOrchestrator
             {
                 bool gotSpeech = await RunOneAutoTurnAsync(firstTurn, continuousModeCts.Token);
                 firstTurn = false;
+                await holdPlaybackTask;
 
-                if (!gotSpeech || stopPhraseRequested || !interactionOptions.ContinuousConversationEnabled)
+                // Once Clicky has started a song or a video, the user wants to hear it.
+                if (!gotSpeech || await mediaSessionService.HasPlaybackStartedSinceHoldAsync(CancellationToken.None) || stopPhraseRequested || consecutiveNoiseOnlyTurnCount >= MaximumNoiseOnlyTurns || !interactionOptions.ContinuousConversationEnabled)
                 {
                     break;
                 }
@@ -1982,6 +2228,9 @@ public sealed class ConversationOrchestrator
             isContinuousConversationRunning = false;
             continuousModeCts?.Dispose();
             continuousModeCts = null;
+            RestoreSystemAudioAfterListening();
+            await holdPlaybackTask;
+            await mediaSessionService.ReleaseHeldPlaybackAsync(shouldResume: true);
 
             if (hasStarted)
             {
@@ -2024,8 +2273,8 @@ public sealed class ConversationOrchestrator
             NotifyStateChanged();
 
             await overlayPointerService.ShowProcessingAsync(cts.Token);
+            SilenceComputerForListening();
             await transcriptionProvider.StartStreamingSessionAsync(cts.Token);
-            DuckSystemAudioForListening();
             VoiceState = CompanionVoiceState.Listening;
             LastTranscript = firstTurn ? "Listening..." : "Listening for your follow-up...";
             StatusHeadline = "Listening...";
@@ -2083,12 +2332,15 @@ public sealed class ConversationOrchestrator
     // finished once speech has been seen and then pauses for a short window.
     private async Task<bool> WaitForUtteranceEndAsync(CancellationToken sessionToken, CancellationToken continuousToken)
     {
-        TimeSpan silenceWindow = TimeSpan.FromMilliseconds(1300);
+        // People pause to think while asking about something they are studying.
+        TimeSpan silenceWindow = TimeSpan.FromMilliseconds(1500);
         TimeSpan noSpeechTimeout = TimeSpan.FromSeconds(Math.Max(4, interactionOptions.ContinuousTimeoutSeconds));
-        TimeSpan maxUtterance = TimeSpan.FromSeconds(22);
+        TimeSpan maxUtterance = TimeSpan.FromSeconds(60);
 
         DateTime start = DateTime.UtcNow;
         DateTime lastChange = DateTime.UtcNow;
+        // Leaves time for the pause requested when the conversation opened.
+        DateTime nextPlaybackCheck = start.AddMilliseconds(2000);
         string lastSeen = "";
         bool gotSpeech = false;
 
@@ -2121,6 +2373,16 @@ public sealed class ConversationOrchestrator
             }
 
             DateTime now = DateTime.UtcNow;
+            if (isContinuousConversationRunning && !gotSpeech && now >= nextPlaybackCheck)
+            {
+                nextPlaybackCheck = now.AddMilliseconds(600);
+                // A video Clicky opened can take a few seconds to start.
+                if (await mediaSessionService.HasPlaybackStartedSinceHoldAsync(CancellationToken.None))
+                {
+                    return false;
+                }
+            }
+
             if (gotSpeech && now - lastChange >= silenceWindow)
             {
                 return true;
@@ -2275,6 +2537,15 @@ public sealed class ConversationOrchestrator
     private static string DisplayOrNone(string value) =>
         string.IsNullOrWhiteSpace(value) ? "none" : value;
 
+    // Moving around, copying, and formatting. All of these can be undone.
+    private static bool IsEditingShortcut(DesktopAction action)
+    {
+        string shortcut = string.Join("+", (action.Keys ?? []).Select(key => key.Trim().ToLowerInvariant()));
+        return shortcut is "ctrl+home" or "ctrl+end" or "ctrl+a" or "ctrl+c" or "ctrl+v" or "ctrl+z" or "ctrl+y"
+            or "ctrl+b" or "ctrl+i" or "ctrl+u" or "ctrl+f" or "ctrl+l" or "ctrl+t" or "ctrl+n" or "ctrl+tab" or "ctrl+s"
+            or "alt+left" or "alt+right" or "f5" or "f11";
+    }
+
     private static bool IsSafeShortcutAction(DesktopAction action)
     {
         if (action.Keys is null || action.Keys.Length == 0)
@@ -2364,7 +2635,8 @@ public sealed class ConversationOrchestrator
 
     private static DesktopObservation CreatePlanningObservation(
         DesktopObservation observation,
-        IReadOnlyList<CompanionScreenCapture> selectedScreenCaptures)
+        IReadOnlyList<CompanionScreenCapture> selectedScreenCaptures,
+        ReadingContext? reading)
     {
         return new DesktopObservation
         {
@@ -2380,7 +2652,9 @@ public sealed class ConversationOrchestrator
             DisplayCount = selectedScreenCaptures.Count,
             ActiveWindowUiSummary = observation.ActiveWindowUiSummary,
             TargetWindowUiSummary = observation.TargetWindowUiSummary,
-            KnownWorkflowStates = observation.KnownWorkflowStates
+            KnownWorkflowStates = observation.KnownWorkflowStates,
+            BrowserPage = observation.BrowserPage,
+            Reading = reading
         };
     }
 

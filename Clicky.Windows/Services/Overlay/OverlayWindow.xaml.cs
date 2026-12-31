@@ -8,6 +8,10 @@ namespace Clicky.Windows.Services.Overlay;
 
 public partial class OverlayWindow : Window
 {
+    private const double CompanionSize = 48;
+    private const double BubbleGap = 30;
+    private const double ScreenEdgeGap = 12;
+    private const double TaskbarAllowance = 60;
     private const int GwlExStyle = -20;
     private const int WsExTransparent = 0x00000020;
     private const int WsExToolWindow = 0x00000080;
@@ -92,11 +96,19 @@ public partial class OverlayWindow : Window
         double localDipX = (physicalX - MonitorPhysicalLeft) * dipPerPixel;
         double localDipY = (physicalY - MonitorPhysicalTop) * dipPerPixel;
 
-        // Center the 44x44 companion grid on the hotspot.
-        viewModel.PointerLeft = localDipX - 22;
-        viewModel.PointerTop = localDipY - 22;
-        viewModel.BubbleLeft = localDipX + 26;
-        viewModel.BubbleTop = Math.Max(8, localDipY - 40);
+        viewModel.PointerLeft = localDipX - CompanionSize / 2;
+        viewModel.PointerTop = localDipY - CompanionSize / 2;
+
+        // The bubble sits to the right, or to the left when it would run off the screen.
+        double screenWidth = MonitorPhysicalWidth * dipPerPixel;
+        double screenHeight = MonitorPhysicalHeight * dipPerPixel;
+        double bubbleLeft = localDipX + BubbleGap;
+        if (bubbleLeft + Bubble.ActualWidth > screenWidth - ScreenEdgeGap)
+        {
+            bubbleLeft = localDipX - BubbleGap - Bubble.ActualWidth;
+        }
+        viewModel.BubbleLeft = Math.Max(ScreenEdgeGap, bubbleLeft);
+        viewModel.BubbleTop = Math.Max(ScreenEdgeGap, Math.Min(localDipY - 24, screenHeight - TaskbarAllowance - Bubble.ActualHeight));
 
         if (viewModel.PointerVisibility != Visibility.Visible)
         {

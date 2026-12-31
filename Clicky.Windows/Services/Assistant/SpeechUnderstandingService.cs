@@ -58,6 +58,8 @@ public sealed class SpeechUnderstandingService : ISpeechUnderstandingService
     private static string NormalizeTranscript(string transcriptText, LongTermMemory longTermMemory)
     {
         string normalizedTranscript = Regex.Replace(transcriptText, @"\s+", " ").Trim().ToLowerInvariant();
+        // Whisper ends sentences with punctuation, which stopped "pause." matching "pause".
+        normalizedTranscript = normalizedTranscript.TrimEnd('.', '!', ',', ' ');
         normalizedTranscript = normalizedTranscript.Replace("note pad", "notepad", StringComparison.Ordinal);
         normalizedTranscript = normalizedTranscript.Replace("u tube", "youtube", StringComparison.Ordinal);
 

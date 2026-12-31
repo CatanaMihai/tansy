@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 using Clicky.Windows.Core;
+using Clicky.Windows.Infrastructure;
 
 namespace Clicky.Windows.Services.Tray;
 
@@ -18,15 +19,23 @@ public sealed class TrayIconManager : IDisposable
 
     public void Initialize()
     {
+        using System.IO.Stream iconStream = System.Windows.Application.GetResourceStream(
+            new Uri("pack://application:,,,/Clicky.Windows;component/Assets/Clicky.ico")).Stream;
         notifyIcon = new NotifyIcon
         {
-            Text = "Clicky for Windows",
+            Text = "Clicky",
             Visible = true,
-            Icon = SystemIcons.Information,
+            Icon = new Icon(iconStream, SystemInformation.SmallIconSize),
             ContextMenuStrip = BuildContextMenu()
         };
 
-        notifyIcon.DoubleClick += (_, _) => ShowMainWindow();
+        notifyIcon.MouseClick += (_, click) =>
+        {
+            if (click.Button == MouseButtons.Left)
+            {
+                mainWindow.BringForward();
+            }
+        };
     }
 
     public void Dispose()
@@ -37,45 +46,82 @@ public sealed class TrayIconManager : IDisposable
 
     private ContextMenuStrip BuildContextMenu()
     {
-        ContextMenuStrip contextMenuStrip = new();
-
-        ToolStripMenuItem showItem = new("Open Clicky");
-        showItem.Click += (_, _) => ShowMainWindow();
-
-        ToolStripMenuItem hideItem = new("Hide to Tray");
-        hideItem.Click += (_, _) => mainWindow.HideToTray();
-
-        ToolStripMenuItem startItem = new("Start");
-        startItem.Click += async (_, _) => await conversationOrchestrator.StartAsync();
-
-        ToolStripMenuItem stopItem = new("Stop");
-        stopItem.Click += async (_, _) => await conversationOrchestrator.StopAsync();
-
-        ToolStripMenuItem exitItem = new("Exit");
-        exitItem.Click += async (_, _) =>
+        ToolStripMenuItem openItem = new("Open Clicky", null, (_, _) => mainWindow.BringForward());
+        ToolStripMenuItem notesItem = new("Notes", null, (_, _) => mainWindow.ShowNotes());
+        ToolStripMenuItem listeningItem = new("Listening", null, async (_, _) =>
+        {
+            if (conversationOrchestrator.IsRunning)
+            {
+                await conversationOrchestrator.StopAsync();
+            }
+            else
+            {
+                await conversationOrchestrator.StartAsync();
+            }
+        });
+        ToolStripMenuItem quitItem = new("Quit Clicky", null, async (_, _) =>
         {
             await conversationOrchestrator.StopAsync();
             notifyIcon!.Visible = false;
             mainWindow.AllowCloseToExit();
+        });
+
+        ContextMenuStrip menu = new()
+        {
+            Font = new Font("Segoe UI", 9.5f),
+            Padding = new Padding(4, 6, 4, 6)
         };
+        menu.Items.AddRange([openItem, notesItem, new ToolStripSeparator(), listeningItem, new ToolStripSeparator(), quitItem]);
+        foreach (ToolStripMenuItem item in menu.Items.OfType<ToolStripMenuItem>())
+        {
+            item.Padding = new Padding(4, 5, 4, 5);
+        }
 
-        contextMenuStrip.Items.Add(showItem);
-        contextMenuStrip.Items.Add(hideItem);
-        contextMenuStrip.Items.Add(startItem);
-        contextMenuStrip.Items.Add(stopItem);
-        contextMenuStrip.Items.Add(new ToolStripSeparator());
-        contextMenuStrip.Items.Add(exitItem);
-
-        return contextMenuStrip;
+        menu.HandleCreated += (_, _) => RoundCorners(menu.Handle);
+        menu.Opening += (_, _) =>
+        {
+            listeningItem.Checked = conversationOrchestrator.IsRunning;
+            TrayMenuColors colors = new(ThemeService.IsDark);
+            menu.Renderer = new ToolStripProfessionalRenderer(colors) { RoundedEdges = false };
+            foreach (ToolStripItem item in menu.Items)
+            {
+                item.ForeColor = colors.Text;
+            }
+        };
+        return menu;
     }
 
-    private void ShowMainWindow()
+    private static void RoundCorners(IntPtr handle)
     {
-        mainWindow.Show();
-        if (mainWindow.WindowState == System.Windows.WindowState.Minimized)
-        {
-            mainWindow.WindowState = System.Windows.WindowState.Normal;
-        }
-        mainWindow.Activate();
+        const int cornerPreferenceAttribute = 33;
+        int roundCorners = 2;
+        _ = DwmSetWindowAttribute(handle, cornerPreferenceAttribute, ref roundCorners, sizeof(int));
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    private sealed class TrayMenuColors(bool isDark) : ProfessionalColorTable
+    {
+        private readonly Color background = isDark ? Color.FromArgb(0x32, 0x32, 0x34) : Color.White;
+        private readonly Color hover = isDark ? Color.FromArgb(0x4A, 0x4A, 0x4E) : Color.FromArgb(0xE9, 0xE9, 0xEC);
+        private readonly Color line = isDark ? Color.FromArgb(0x4A, 0x4A, 0x4E) : Color.FromArgb(0xD9, 0xD9, 0xDE);
+
+        public Color Text { get; } = isDark ? Color.FromArgb(0xF5, 0xF5, 0xF7) : Color.FromArgb(0x1D, 0x1D, 0x1F);
+        public override Color ToolStripDropDownBackground => background;
+        public override Color ImageMarginGradientBegin => background;
+        public override Color ImageMarginGradientMiddle => background;
+        public override Color ImageMarginGradientEnd => background;
+        public override Color MenuBorder => line;
+        public override Color MenuItemBorder => hover;
+        public override Color MenuItemSelected => hover;
+        public override Color MenuItemSelectedGradientBegin => hover;
+        public override Color MenuItemSelectedGradientEnd => hover;
+        public override Color SeparatorDark => line;
+        public override Color SeparatorLight => background;
+        public override Color CheckBackground => hover;
+        public override Color CheckSelectedBackground => hover;
+        public override Color CheckPressedBackground => hover;
+        public override Color ButtonSelectedBorder => hover;
     }
 }

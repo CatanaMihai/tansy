@@ -7,6 +7,8 @@ using Clicky.Windows.Models;
 using Clicky.Windows.Models.Assistant;
 using Clicky.Windows.Models.Desktop;
 using Clicky.Windows.Services.Overlay;
+using System.Text.RegularExpressions;
+using Clicky.Windows.Services.Notes;
 
 namespace Clicky.Windows.Services.Assistant;
 
@@ -18,6 +20,8 @@ public sealed class PageStudySkill : IPageStudySkill
     // Only use text-equality early-stop when we have substantial extracted text.
     // For PDFs the renderer is sandboxed so UI automation returns tiny/no text — don't stop early.
     private const int MinTextCharsForEarlyStop = 500;
+
+    private const int MaxSingleCaptureWidth = 1900;
 
     private readonly IChatClient chatClient;
     private readonly IScreenCaptureService screenCaptureService;
@@ -89,7 +93,7 @@ public sealed class PageStudySkill : IPageStudySkill
         {
             WasHandled = true,
             WasSuccessful = true,
-            SpokenResponse = "reading through this now, i'll show you the notes in a moment.",
+            SpokenResponse = "Reading through the whole thing now. I'll put the notes on your screen in a minute.",
             Summary = $"page study skill: gathering {docType} content"
         });
     }
@@ -117,9 +121,23 @@ public sealed class PageStudySkill : IPageStudySkill
             SetForegroundWindow(window.Handle);
             await Task.Delay(250, ct);
 
-            // Capture all screens — the PDF may be on any monitor
-            IReadOnlyList<CompanionScreenCapture> captured = await screenCaptureService.CaptureAllScreensAsync(ct);
-            screenshots.AddRange(captured);
+            // The left and right sides together cover an ultrawide window at a readable size.
+            List<CompanionScreenCapture> pageCaptures = window.Width > MaxSingleCaptureWidth
+                ? new[]
+                    {
+                        screenCaptureService.CaptureWindowCloseUp(window, window.Left),
+                        screenCaptureService.CaptureWindowCloseUp(window, window.Left + window.Width)
+                    }.OfType<CompanionScreenCapture>().ToList()
+                : new[] { screenCaptureService.CaptureWindowCloseUp(window) }.OfType<CompanionScreenCapture>().ToList();
+            if (pageCaptures.Count > 0
+                && screenshots.Count > 0
+                && pageCaptures[^1].ImageData.AsSpan().SequenceEqual(screenshots[^1].ImageData))
+            {
+                // Scrolling no longer changes anything, so this is the end of the document.
+                break;
+            }
+
+            screenshots.AddRange(pageCaptures);
 
             // Text extraction via UI automation — works for web pages, empty for sandboxed PDF renderers
             BrowserPageSnapshot? snapshot = uiAutomationService.CaptureBrowserPageSnapshot(window);
@@ -160,10 +178,14 @@ public sealed class PageStudySkill : IPageStudySkill
 
         string studyNotes = await BuildStudyNotesAsync(userRequest, accumulatedText, docType, screenshots, ct);
 
-        noteOverlayService.ShowNote("Study Notes", studyNotes);
+        Match titleLine = Regex.Match(studyNotes, @"^\W*TITLE:\s*(.+?)[\s*]*(?:\r?\n|$)", RegexOptions.IgnoreCase);
+        string title = titleLine.Success ? titleLine.Groups[1].Value : "Study notes";
+        studyNotes = studyNotes[titleLine.Length..].Trim();
+        noteOverlayService.ShowNote(title, studyNotes);
 
         // Auto-save a condensed version to life_tracker
-        string saveSnippet = studyNotes.Length > 300 ? studyNotes[..300] + "…" : studyNotes;
+        string plainNotes = NoteMarkup.ToPlainText(studyNotes);
+        string saveSnippet = plainNotes.Length > 300 ? plainNotes[..300] + "…" : plainNotes;
         try
         {
             await learningSkill.HandleAsync($"note that {saveSnippet}", ct);
@@ -187,11 +209,10 @@ public sealed class PageStudySkill : IPageStudySkill
             "Cover the ENTIRE document across all screenshots — do not stop after the first page. " +
             "\n\nWrite study notes that explain concepts, not just name them. " +
             "For each topic: state what it is, why it matters, and how it works or is applied. " +
-            "Use ## section headers matching the document's structure. " +
-            "Under each header, use short bullet points but make each bullet a complete, self-contained explanation — " +
-            "not a one-word label. Bold key terms on first use. " +
-            "End with a '## Key Takeaways' section of 3–6 sentences summarising the most important ideas. " +
-            "Do not add any preamble — start directly with the first ## header.";
+            "Make each point a complete, self-contained explanation, not a one-word label. " +
+            "End with a section called Key takeaways that sums up the most important ideas in 3 to 6 points. " +
+            "\n\nThe very first line is \"TITLE: \" and a short title for the notes. Add no other preamble. Use one main section for each topic, matching the document's structure. " +
+            NoteMarkup.WritingGuide;
 
         string textSection = string.IsNullOrWhiteSpace(documentText)
             ? "(no text could be extracted — work from the screenshots only)"
@@ -251,6 +272,13 @@ public sealed class PageStudySkill : IPageStudySkill
 
     private static WindowInfo? FindBestStudyTarget(DesktopObservation observation)
     {
+        // Whatever is in front is what the user means by "this document".
+        if (observation.ForegroundWindow is { } activeWindow
+            && (IsBrowserProcess(activeWindow.ProcessName) || activeWindow.Title.Contains(".pdf", StringComparison.OrdinalIgnoreCase)))
+        {
+            return activeWindow;
+        }
+
         IReadOnlyList<WindowInfo> windows = observation.OpenWindows;
 
         // 1. Browser window with a PDF title (most specific match)
@@ -326,6 +354,10 @@ public sealed class PageStudySkill : IPageStudySkill
             || t.Contains("what does this say", StringComparison.OrdinalIgnoreCase)
             || t.Contains("what's on this page", StringComparison.OrdinalIgnoreCase)
             || t.Contains("read this and explain", StringComparison.OrdinalIgnoreCase)
-            || t.Contains("read through this", StringComparison.OrdinalIgnoreCase);
+            || t.Contains("read through this", StringComparison.OrdinalIgnoreCase)
+            || t.Contains("whole", StringComparison.OrdinalIgnoreCase)
+            || t.Contains("entire", StringComparison.OrdinalIgnoreCase)
+            || t.Contains("full", StringComparison.OrdinalIgnoreCase)
+            || t.Contains("all of this", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -113,7 +113,7 @@ public sealed class InstalledAppCatalogService : IInstalledAppCatalogService
             // If no executable was found but the app exposes a URI scheme (e.g.
             // Store apps like Apple Music / Spotify), still surface it so it can
             // be launched via its protocol.
-            if (executablePath is null && string.IsNullOrEmpty(uriScheme))
+            if (executablePath is null && !IsUriSchemeRegistered(uriScheme))
             {
                 continue;
             }
@@ -126,6 +126,17 @@ public sealed class InstalledAppCatalogService : IInstalledAppCatalogService
                 Aliases = aliases
             };
         }
+    }
+
+    private static bool IsUriSchemeRegistered(string? uriScheme)
+    {
+        if (string.IsNullOrEmpty(uriScheme))
+        {
+            return false;
+        }
+
+        using RegistryKey? schemeKey = Registry.ClassesRoot.OpenSubKey(uriScheme.Split(':')[0]);
+        return schemeKey is not null;
     }
 
     private static IEnumerable<InstalledApp> EnumerateRegistryAppPaths()

@@ -20,6 +20,10 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
 
     private static readonly TimeSpan MaximumPreparedProcessAge = TimeSpan.FromMinutes(30);
 
+    // Answers normally start within five seconds. Occasionally a request hangs for over a minute,
+    // and starting again is much quicker than waiting for it.
+    private static readonly TimeSpan MaximumWaitForFirstWords = TimeSpan.FromSeconds(15);
+
     private readonly SubscriptionOptions subscriptionOptions;
     private readonly object preparedProcessLock = new();
     private PreparedProcess? preparedProcess;
@@ -59,24 +63,31 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
         Action<string> onAccumulatedTextUpdated,
         CancellationToken cancellationToken)
     {
-        Process? waitingProcess = TakePreparedProcess(subscriptionPrompt.SystemPrompt);
+        Process? waitingProcess = subscriptionPrompt.CanSearchWeb ? null : TakePreparedProcess(subscriptionPrompt.SystemPrompt);
         if (waitingProcess is not null)
         {
             try
             {
                 return await RunWithProcessAsync(waitingProcess, subscriptionPrompt, onAccumulatedTextUpdated, cancellationToken);
             }
-            catch (ClaudeProcessEndedEarlyException exception)
+            catch (ClaudeProcessUnusableException exception)
             {
                 ClickyWindowsLogger.LogException("ClaudeCodeCliRunner: prepared process was unusable, retrying with a new one", exception);
             }
         }
 
-        return await RunWithProcessAsync(
-            StartClaudeProcess(subscriptionPrompt.SystemPrompt),
-            subscriptionPrompt,
-            onAccumulatedTextUpdated,
-            cancellationToken);
+        try
+        {
+            return await RunWithProcessAsync(
+                StartClaudeProcess(subscriptionPrompt.SystemPrompt, subscriptionPrompt.CanSearchWeb),
+                subscriptionPrompt,
+                onAccumulatedTextUpdated,
+                cancellationToken);
+        }
+        catch (ClaudeProcessUnusableException exception) when (exception.HasStalled)
+        {
+            throw new TimeoutException("Claude took too long to answer.", exception);
+        }
     }
 
     public void Dispose()
@@ -114,7 +125,7 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
         }
     }
 
-    private Process StartClaudeProcess(string systemPrompt)
+    private Process StartClaudeProcess(string systemPrompt, bool canSearchWeb = false)
     {
         string modelName = string.IsNullOrWhiteSpace(subscriptionOptions.ClaudeModel)
             ? SubscriptionOptions.DefaultClaudeModel
@@ -126,11 +137,13 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
                 "-p",
                 // No tools, plugins, hooks, or MCP servers: Claude only returns text here, so
                 // instructions hidden in something on screen cannot make it run anything itself.
+                // Looking up a live fact gets web search, but then it does not see the screen.
                 "--safe-mode",
                 "--strict-mcp-config",
-                "--tools", "",
+                "--tools", canSearchWeb ? "WebSearch" : "",
+                .. canSearchWeb ? new[] { "--allowedTools", "WebSearch" } : [],
                 "--model", SubscriptionCliProcess.ValidateModelName(modelName),
-                "--effort", "low",
+                "--effort", subscriptionOptions.ClaudeEffort,
                 "--no-session-persistence",
                 "--system-prompt-file", WriteSystemPromptFile(systemPrompt),
                 "--input-format", "stream-json",
@@ -161,7 +174,8 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
         CancellationToken cancellationToken)
     {
         using CancellationTokenSource timeoutCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCancellationTokenSource.CancelAfter(SubscriptionCliProcess.RequestTimeout);
+        timeoutCancellationTokenSource.CancelAfter(MaximumWaitForFirstWords);
+        bool hasStartedAnswering = false;
         CancellationToken requestCancellationToken = timeoutCancellationTokenSource.Token;
 
         try
@@ -175,7 +189,7 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
             }
             catch (IOException exception)
             {
-                throw new ClaudeProcessEndedEarlyException("Claude Code closed before it received the request.", exception);
+                throw new ClaudeProcessUnusableException("Claude Code closed before it received the request.", exception);
             }
 
             StringBuilder accumulatedText = new();
@@ -190,9 +204,26 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
                 JsonElement outputEventRoot = outputEvent.RootElement;
                 string? eventType = outputEventRoot.TryGetProperty("type", out JsonElement typeElement) ? typeElement.GetString() : null;
 
-                if (eventType == "stream_event" && TryGetTextDelta(outputEventRoot, out string textDelta))
+                if (eventType == "stream_event" && !hasStartedAnswering)
+                {
+                    hasStartedAnswering = true;
+                    timeoutCancellationTokenSource.CancelAfter(SubscriptionCliProcess.RequestTimeout);
+                }
+
+                if (eventType == "stream_event" && IsToolUseStart(outputEventRoot))
+                {
+                    // Anything written before the search is not part of the answer.
+                    accumulatedText.Clear();
+                }
+                else if (eventType == "stream_event" && TryGetTextDelta(outputEventRoot, out string textDelta))
                 {
                     accumulatedText.Append(textDelta);
+                    if (accumulatedText.Length < 200 && accumulatedText.ToString().TrimStart().StartsWith("<invoke", StringComparison.Ordinal))
+                    {
+                        // Claude occasionally gets stuck repeating an empty tool call for a minute or more.
+                        throw new ClaudeProcessUnusableException("Claude got stuck instead of answering.", null) { HasStalled = true };
+                    }
+
                     onAccumulatedTextUpdated(accumulatedText.ToString());
                 }
                 else if (eventType == "result")
@@ -211,10 +242,15 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
             }
 
             string standardErrorText = (await standardErrorTask).Trim();
-            throw new ClaudeProcessEndedEarlyException($"Claude Code stopped without answering. {standardErrorText}", null);
+            throw new ClaudeProcessUnusableException($"Claude Code stopped without answering. {standardErrorText}", null);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            if (!hasStartedAnswering)
+            {
+                throw new ClaudeProcessUnusableException("Claude did not start answering in time.", null) { HasStalled = true };
+            }
+
             throw new TimeoutException("Claude took too long to answer.");
         }
         finally
@@ -250,6 +286,12 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
         });
     }
 
+    private static bool IsToolUseStart(JsonElement outputEventRoot) =>
+        outputEventRoot.TryGetProperty("event", out JsonElement streamEventElement)
+        && streamEventElement.TryGetProperty("content_block", out JsonElement contentBlockElement)
+        && contentBlockElement.TryGetProperty("type", out JsonElement contentTypeElement)
+        && contentTypeElement.GetString() == "tool_use";
+
     private static bool TryGetTextDelta(JsonElement outputEventRoot, out string textDelta)
     {
         textDelta = "";
@@ -268,6 +310,9 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
 
     private sealed record PreparedProcess(Process Process, string SystemPrompt, DateTime StartedAt);
 
-    private sealed class ClaudeProcessEndedEarlyException(string message, Exception? innerException)
-        : Exception(message, innerException);
+    private sealed class ClaudeProcessUnusableException(string message, Exception? innerException)
+        : Exception(message, innerException)
+    {
+        public bool HasStalled { get; init; }
+    }
 }

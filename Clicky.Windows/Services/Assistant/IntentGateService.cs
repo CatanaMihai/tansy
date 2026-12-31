@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Clicky.Windows.Contracts;
 using Clicky.Windows.Models.Assistant;
 using Clicky.Windows.Models.Desktop;
@@ -12,19 +13,22 @@ public sealed class IntentGateService : IIntentGateService
     private readonly IEmailReadService emailReadService;
     private readonly ILearningSkill learningSkill;
     private readonly IPageStudySkill pageStudySkill;
+    private readonly bool usesSubscriptionPlanner;
 
     public IntentGateService(
         IMusicPlaybackSkill initializedMusicPlaybackSkill,
         ICalendarReadService initializedCalendarReadService,
         IEmailReadService initializedEmailReadService,
         ILearningSkill initializedLearningSkill,
-        IPageStudySkill initializedPageStudySkill)
+        IPageStudySkill initializedPageStudySkill,
+        bool initializedUsesSubscriptionPlanner)
     {
         musicPlaybackSkill = initializedMusicPlaybackSkill;
         calendarReadService = initializedCalendarReadService;
         emailReadService = initializedEmailReadService;
         learningSkill = initializedLearningSkill;
         pageStudySkill = initializedPageStudySkill;
+        usesSubscriptionPlanner = initializedUsesSubscriptionPlanner;
     }
 
     public async Task<IntentGateDecision> EvaluateAsync(
@@ -35,7 +39,7 @@ public sealed class IntentGateService : IIntentGateService
         bool isContinuousConversationRunning,
         CancellationToken cancellationToken)
     {
-        if (ShouldIgnoreAmbientTurn(speechUnderstandingResult, observation))
+        if (!usesSubscriptionPlanner && isContinuousConversationRunning && ShouldIgnoreAmbientTurn(speechUnderstandingResult, observation))
         {
             return new IntentGateDecision
             {
@@ -47,40 +51,50 @@ public sealed class IntentGateService : IIntentGateService
             };
         }
 
-        ConnectorReadResult calendarResult = await calendarReadService.ReadAsync(
-            speechUnderstandingResult.NormalizedTranscript,
-            cancellationToken);
-        if (calendarResult.WasHandled)
+        // The calendar and email connectors run in the Worker, which subscription modes do not use.
+        if (!usesSubscriptionPlanner)
         {
-            return BuildConnectorDecision("calendar_read_skill", calendarResult);
+            ConnectorReadResult calendarResult = await calendarReadService.ReadAsync(
+                speechUnderstandingResult.NormalizedTranscript,
+                cancellationToken);
+            if (calendarResult.WasHandled)
+            {
+                return BuildConnectorDecision("calendar_read_skill", calendarResult);
+            }
+
+            ConnectorReadResult emailResult = await emailReadService.ReadAsync(
+                speechUnderstandingResult.NormalizedTranscript,
+                cancellationToken);
+            if (emailResult.WasHandled)
+            {
+                return BuildConnectorDecision("email_read_skill", emailResult);
+            }
         }
 
-        ConnectorReadResult emailResult = await emailReadService.ReadAsync(
-            speechUnderstandingResult.NormalizedTranscript,
-            cancellationToken);
-        if (emailResult.WasHandled)
-        {
-            return BuildConnectorDecision("email_read_skill", emailResult);
-        }
-
-        ConnectorReadResult studyResult = await pageStudySkill.HandleAsync(
-            speechUnderstandingResult.NormalizedTranscript,
-            observation,
-            cancellationToken);
+        // Reading a whole document scrolls the user's window, so it needs a clear request for one.
+        // Everything else about the page is answered from what is on screen.
+        ConnectorReadResult studyResult = usesSubscriptionPlanner && !AsksForWholeDocument(speechUnderstandingResult.NormalizedTranscript)
+            ? new ConnectorReadResult { WasHandled = false }
+            : await pageStudySkill.HandleAsync(
+                speechUnderstandingResult.NormalizedTranscript,
+                observation,
+                cancellationToken);
         if (studyResult.WasHandled)
         {
             return BuildConnectorDecision("page_study_skill", studyResult);
         }
 
-        ConnectorReadResult learningResult = await learningSkill.HandleAsync(
-            speechUnderstandingResult.NormalizedTranscript,
-            cancellationToken);
+        ConnectorReadResult learningResult = usesSubscriptionPlanner && !IsLifeTrackerRequest(speechUnderstandingResult.NormalizedTranscript)
+            ? new ConnectorReadResult { WasHandled = false }
+            : await learningSkill.HandleAsync(speechUnderstandingResult.NormalizedTranscript, cancellationToken);
         if (learningResult.WasHandled)
         {
             return BuildConnectorDecision("learning_skill", learningResult);
         }
 
-        if (musicPlaybackSkill.TryBuildPlan(
+        // The music skill searches for the literal words, so "play something" looked for a song
+        // called "something". A subscription planner understands the request instead.
+        if (!usesSubscriptionPlanner && musicPlaybackSkill.TryBuildPlan(
             speechUnderstandingResult.NormalizedTranscript,
             observation,
             longTermMemory,
@@ -100,6 +114,17 @@ public sealed class IntentGateService : IIntentGateService
             };
         }
 
+        if (usesSubscriptionPlanner)
+        {
+            return TryBuildInstantCommand(speechUnderstandingResult.NormalizedTranscript, observation) ?? new IntentGateDecision
+            {
+                ShouldSkipAnthropic = false,
+                GatingSummary = "answered by the subscription assistant",
+                TokenSavingSummary = "subscription mode",
+                ContextWindowMode = "conversation"
+            };
+        }
+
         if (TryBuildDeterministicShortcutPlan(speechUnderstandingResult.NormalizedTranscript, observation, out DesktopActionPlan shortcutPlan, out string shortcutResponse))
         {
             return new IntentGateDecision
@@ -113,18 +138,6 @@ public sealed class IntentGateService : IIntentGateService
             };
         }
 
-        if (!speechUnderstandingResult.LooksActionable && isContinuousConversationRunning)
-        {
-            return new IntentGateDecision
-            {
-                ShouldSkipAnthropic = true,
-                LocalOnlyResponse = "i'm here when you're ready.",
-                GatingSummary = "non-actionable continuous follow-up",
-                TokenSavingSummary = "anthropic skipped for non-actionable follow-up speech.",
-                ContextWindowMode = "continuous_non_actionable"
-            };
-        }
-
         return new IntentGateDecision
         {
             ShouldSkipAnthropic = false,
@@ -132,6 +145,65 @@ public sealed class IntentGateService : IIntentGateService
             TokenSavingSummary = "anthropic planning enabled for this actionable turn.",
             ContextWindowMode = speechUnderstandingResult.ReusesTaskContext ? "task_follow_up" : "fresh_turn"
         };
+    }
+
+    // "Explain this whole idea" is an ordinary question, so the document has to be named.
+    private static bool AsksForWholeDocument(string normalizedTranscript) =>
+        Regex.IsMatch(normalizedTranscript, @"\b(whole|entire|full)\s+(document|pdf|page|chapter|article|lecture|paper|thing)\b")
+        && Regex.IsMatch(normalizedTranscript, @"\b(notes?|summar\w+|read)\b");
+
+    // The learning skill matches words such as "notes on" and "start studying", which also appear
+    // in ordinary study questions. Those belong to the assistant, which can see the screen.
+    private static bool IsLifeTrackerRequest(string normalizedTranscript)
+    {
+        string[] assistantRequestHints = ["this", "page", "screen", "explain", "help", "quiz", "make ", "plan", "remember"];
+        return !assistantRequestHints.Any(normalizedTranscript.Contains);
+    }
+
+    // Commands with only one possible meaning, handled without the wait for a reply. Words such as
+    // "next" and "go back" are left out because they can be about the page or a quiz.
+    private static IntentGateDecision? TryBuildInstantCommand(string normalizedTranscript, DesktopObservation observation)
+    {
+        // With a video and music both open, "the music" is the music app. Naming the session stops
+        // Windows from choosing whichever one was used last.
+        MediaSessionInfo? mediaSession = observation.ActiveMediaSessions
+            .OrderByDescending(session => session.IsPlaying)
+            .ThenByDescending(session => session.AppName.Contains("Music", StringComparison.OrdinalIgnoreCase)
+                || session.AppName.Contains("Spotify", StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault();
+        bool hasMusic = mediaSession is not null;
+        bool isMusicPlaying = mediaSession?.IsPlaying == true;
+        DesktopActionTarget mediaTarget = new() { Kind = TargetKind.media_session, AppName = mediaSession?.AppName };
+        // "Can you just play the next song please" is the same command as "next song".
+        string commandText = Regex.Replace(normalizedTranscript.Trim(' ', '.', '!', '?').ToLowerInvariant(), @"^((just|please|okay|ok|now|and|can you|could you|play|skip to|go to)\s+)*(the\s+)?|\s+(please|now)$", "");
+        (DesktopAction Action, string SpokenResponse)? command = commandText switch
+        {
+            "pause" or "pause music" or "pause the music" or "stop the music" when isMusicPlaying =>
+                (new DesktopAction { ActionType = DesktopActionType.media_play_pause, Target = mediaTarget }, "Paused."),
+            "resume" or "resume music" or "resume the music" when hasMusic && !isMusicPlaying =>
+                (new DesktopAction { ActionType = DesktopActionType.media_play_pause, Target = mediaTarget }, "Playing again."),
+            "next song" or "next track" or "skip song" or "skip this song" or "skip" when isMusicPlaying =>
+                (new DesktopAction { ActionType = DesktopActionType.media_next, Target = mediaTarget }, "Skipped."),
+            "previous song" or "previous track" or "last song" when isMusicPlaying =>
+                (new DesktopAction { ActionType = DesktopActionType.media_previous, Target = mediaTarget }, "Going back one."),
+            "scroll down" or "page down" =>
+                (new DesktopAction { ActionType = DesktopActionType.press_keys, Keys = ["pagedown"] }, "Okay."),
+            "scroll up" or "page up" =>
+                (new DesktopAction { ActionType = DesktopActionType.press_keys, Keys = ["pageup"] }, "Okay."),
+            _ => null
+        };
+
+        return command is null
+            ? null
+            : new IntentGateDecision
+            {
+                ShouldSkipAnthropic = true,
+                LocalOnlyResponse = command.Value.SpokenResponse,
+                LocalActionPlan = new DesktopActionPlan { Actions = [command.Value.Action] },
+                GatingSummary = "instant command",
+                TokenSavingSummary = "handled instantly",
+                ContextWindowMode = "instant_command"
+            };
     }
 
     private static IntentGateDecision BuildConnectorDecision(string skillName, ConnectorReadResult result)
@@ -161,8 +233,7 @@ public sealed class IntentGateService : IIntentGateService
             return false;
         }
 
-        return observation.ActiveMediaSessions.Any(mediaSession => mediaSession.IsPlaying)
-            || speechUnderstandingResult.Confidence < 0.7;
+        return observation.ActiveMediaSessions.Any(mediaSession => mediaSession.IsPlaying);
     }
 
     private static bool TryBuildDeterministicShortcutPlan(

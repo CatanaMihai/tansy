@@ -6,8 +6,6 @@ using Clicky.Windows.Models.Desktop;
 
 namespace Clicky.Windows.Services.Chat.Subscription;
 
-// Uses the same planner prompt and response parsing as the Worker planner, so both modes
-// support the same desktop actions. Only the way the model is reached differs.
 public sealed class SubscriptionDesktopPlanningClient : IDesktopPlanningClient
 {
     private readonly ISubscriptionCliRunner subscriptionCliRunner;
@@ -15,7 +13,7 @@ public sealed class SubscriptionDesktopPlanningClient : IDesktopPlanningClient
     public SubscriptionDesktopPlanningClient(ISubscriptionCliRunner initializedSubscriptionCliRunner)
     {
         subscriptionCliRunner = initializedSubscriptionCliRunner;
-        subscriptionCliRunner.PrepareForNextRequest(ClaudeDesktopPlanningClient.PlannerSystemPrompt);
+        subscriptionCliRunner.PrepareForNextRequest(SubscriptionAssistantPrompt.SystemPrompt);
     }
 
     public async Task<AssistantPlanResponse> PlanActionsAsync(
@@ -23,37 +21,94 @@ public sealed class SubscriptionDesktopPlanningClient : IDesktopPlanningClient
         Action<ChatStreamUpdate> onNarrationUpdate,
         CancellationToken cancellationToken)
     {
+        CompanionScreenCapture? closeUp = request.Observation.Reading?.CloseUp;
         SubscriptionPrompt subscriptionPrompt = new()
         {
-            SystemPrompt = ClaudeDesktopPlanningClient.PlannerSystemPrompt,
-            ScreenCaptures = request.Observation.ScreenCaptures,
-            UserText = string.Join(
-                Environment.NewLine,
-                SubscriptionPrompt.FormatConversationHistory(request.ConversationHistory),
-                ClaudeDesktopPlanningClient.BuildObservationText(request.Observation),
-                ClaudeDesktopPlanningClient.BuildMemoryText(request),
-                $"raw transcript: {request.RawTranscriptText}",
-                $"normalized transcript (ACT ON THIS): {request.TranscriptText}")
+            SystemPrompt = SubscriptionAssistantPrompt.SystemPrompt,
+            ScreenCaptures = closeUp is null ? request.Observation.ScreenCaptures : [.. request.Observation.ScreenCaptures, closeUp],
+            UserText = SubscriptionAssistantPrompt.BuildUserText(request)
         };
 
         Stopwatch planningStopwatch = Stopwatch.StartNew();
+        string partialSpokenResponse = "";
+        void HandlePartialReply(string partialReplyText)
+        {
+            string updatedSpokenResponse = SubscriptionReplyParser.ExtractPartialSpokenResponse(partialReplyText);
+            if (updatedSpokenResponse.Length > partialSpokenResponse.Length)
+            {
+                partialSpokenResponse = updatedSpokenResponse;
+                onNarrationUpdate(new ChatStreamUpdate
+                {
+                    FullText = partialSpokenResponse,
+                    CanBeSpokenNow = SubscriptionReplyParser.IsAnswerOnly(partialReplyText)
+                });
+            }
+        }
+
         try
         {
-            string rawPlanJson = await subscriptionCliRunner.RunAsync(
-                subscriptionPrompt,
-                accumulatedText => onNarrationUpdate(new ChatStreamUpdate
-                {
-                    FullText = ClaudeDesktopPlanningClient.ExtractStreamingPreview(accumulatedText)
-                }),
-                cancellationToken);
+            for (int attempt = 0; attempt < 2; attempt += 1)
+            {
+                string replyText = await subscriptionCliRunner.RunAsync(subscriptionPrompt, HandlePartialReply, cancellationToken);
+                ClickyWindowsLogger.Log(
+                    $"SubscriptionDesktopPlanningClient: reply after {planningStopwatch.ElapsedMilliseconds} ms = {replyText}");
 
-            ClickyWindowsLogger.Log(
-                $"SubscriptionDesktopPlanningClient: plan received after {planningStopwatch.ElapsedMilliseconds} ms = {rawPlanJson}");
-            return ClaudeDesktopPlanningClient.ParsePlanResponse(rawPlanJson.Trim());
+                AssistantPlanResponse? planResponse = SubscriptionReplyParser.Parse(replyText);
+                if (planResponse is not null)
+                {
+                    return planResponse.LookUpQuestion.Length > 0 && planResponse.Plan.Actions.Count == 0
+                        ? await LookUpAsync(planResponse, onNarrationUpdate, cancellationToken)
+                        : planResponse;
+                }
+
+                if (partialSpokenResponse.Length > 0)
+                {
+                    // Some of it may already have been said out loud, so asking again would repeat it.
+                    break;
+                }
+            }
+
+            return new AssistantPlanResponse
+            {
+                SpokenResponse = partialSpokenResponse.Length > 0
+                    ? partialSpokenResponse
+                    : "Sorry, I lost my train of thought there. Could you ask me again?",
+                Plan = DesktopActionPlan.Empty
+            };
         }
         finally
         {
-            subscriptionCliRunner.PrepareForNextRequest(ClaudeDesktopPlanningClient.PlannerSystemPrompt);
+            subscriptionCliRunner.PrepareForNextRequest(SubscriptionAssistantPrompt.SystemPrompt);
         }
+    }
+
+    // Runs separately because giving web search to the main request made it slower and made it
+    // search for things that were already on screen.
+    private async Task<AssistantPlanResponse> LookUpAsync(
+        AssistantPlanResponse planResponse,
+        Action<ChatStreamUpdate> onNarrationUpdate,
+        CancellationToken cancellationToken)
+    {
+        onNarrationUpdate(new ChatStreamUpdate { FullText = "", IsSearchingWeb = true });
+        string answer = await subscriptionCliRunner.RunAsync(
+            new SubscriptionPrompt
+            {
+                SystemPrompt = SubscriptionAssistantPrompt.BuildLookUpSystemPrompt(),
+                ScreenCaptures = [],
+                UserText = $"Now: {DateTime.Now:dddd d MMMM yyyy, HH:mm}{Environment.NewLine}Question: {planResponse.LookUpQuestion}",
+                CanSearchWeb = true
+            },
+            _ => { },
+            cancellationToken);
+        ClickyWindowsLogger.Log($"SubscriptionDesktopPlanningClient: looked up '{planResponse.LookUpQuestion}' = {answer}");
+
+        return new AssistantPlanResponse
+        {
+            SpokenResponse = answer.Trim(),
+            InterpretedUserGoal = planResponse.InterpretedUserGoal,
+            FactsToRemember = planResponse.FactsToRemember,
+            FactsToForget = planResponse.FactsToForget,
+            Plan = DesktopActionPlan.Empty
+        };
     }
 }

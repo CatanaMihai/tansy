@@ -50,15 +50,15 @@ public sealed class DesktopStateService : IDesktopStateService
 
         WindowUiSummary? activeWindowUiSummary = foregroundWindow is null
             ? null
-            : uiAutomationService.CaptureWindowSummary(foregroundWindow);
+            : await CaptureQuicklyAsync(() => uiAutomationService.CaptureWindowSummary(foregroundWindow), cancellationToken);
 
         WindowInfo? targetWindow = ResolveTargetWindow(openWindows, foregroundWindow, likelyMentionedApps, taskMemory);
-        WindowUiSummary? targetWindowUiSummary = targetWindow is null
+        WindowUiSummary? targetWindowUiSummary = targetWindow is null || targetWindow.Handle == foregroundWindow?.Handle
             ? activeWindowUiSummary
-            : uiAutomationService.CaptureWindowSummary(targetWindow);
+            : await CaptureQuicklyAsync(() => uiAutomationService.CaptureWindowSummary(targetWindow), cancellationToken);
 
         BrowserPageSnapshot? browserPage = foregroundWindow is not null && IsBrowserProcess(foregroundWindow.ProcessName)
-            ? uiAutomationService.CaptureBrowserPageSnapshot(foregroundWindow)
+            ? await CaptureQuicklyAsync(() => uiAutomationService.CaptureBrowserPageSnapshot(foregroundWindow), cancellationToken)
             : null;
 
         return new DesktopObservation
@@ -78,8 +78,29 @@ public sealed class DesktopStateService : IDesktopStateService
             KnownWorkflowStates = targetWindowUiSummary?.KnownWorkflowStates
                 ?? activeWindowUiSummary?.KnownWorkflowStates
                 ?? [],
-            BrowserPage = browserPage
+            BrowserPage = browserPage,
+            InstalledMusicApps = await FindInstalledMusicAppsAsync(cancellationToken)
         };
+    }
+
+    // Large web pages can take seconds to list every control. The screenshot already shows them,
+    // so a slow page is skipped instead of keeping the user waiting.
+    private static async Task<T?> CaptureQuicklyAsync<T>(Func<T?> capture, CancellationToken cancellationToken)
+        where T : class
+    {
+        Task<T?> captureTask = Task.Run(capture, cancellationToken);
+        await Task.WhenAny(captureTask, Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken));
+        cancellationToken.ThrowIfCancellationRequested();
+        return captureTask.IsCompletedSuccessfully ? captureTask.Result : null;
+    }
+
+    private async Task<IReadOnlyList<string>> FindInstalledMusicAppsAsync(CancellationToken cancellationToken)
+    {
+        string[] musicAppNames = ["Apple Music", "Spotify", "YouTube Music", "TIDAL", "Deezer", "Amazon Music"];
+        IReadOnlyList<InstalledApp> installedApps = await installedAppCatalogService.GetAllInstalledAppsAsync(cancellationToken);
+        return musicAppNames
+            .Where(name => installedApps.Any(app => app.DisplayName.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
     }
 
     private async Task<List<InstalledApp>> FindInstalledAppMatchesAsync(

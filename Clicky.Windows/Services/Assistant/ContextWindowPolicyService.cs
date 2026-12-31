@@ -8,6 +8,12 @@ namespace Clicky.Windows.Services.Assistant;
 
 public sealed class ContextWindowPolicyService : IContextWindowPolicy
 {
+    private const int MaximumRecentTurns = 4;
+    private const int MaximumConversationTurns = 10;
+
+    // Long enough to read a chapter between two questions about it.
+    private static readonly TimeSpan RecentConversationWindow = TimeSpan.FromMinutes(45);
+
     public ContextWindowSnapshot Build(
         SpeechUnderstandingResult speechUnderstandingResult,
         DesktopObservation observation,
@@ -17,7 +23,14 @@ public sealed class ContextWindowPolicyService : IContextWindowPolicy
         IReadOnlyList<ConversationHistoryEntry> conversationHistory,
         bool isContinuousConversationRunning)
     {
-        bool reusedTaskContext = speechUnderstandingResult.ReusesTaskContext;
+        // Follow-ups and corrections rarely say "it" or "that", so recency decides what is relevant.
+        TurnMemory[] recentTurns = sessionTurns
+            .Where(turn => DateTimeOffset.Now - turn.Timestamp < RecentConversationWindow)
+            .TakeLast(MaximumRecentTurns)
+            .ToArray();
+        bool reusedTaskContext = speechUnderstandingResult.ReusesTaskContext
+            || isContinuousConversationRunning
+            || recentTurns.Length > 0;
         string contextWindowMode = reusedTaskContext
             ? "task_follow_up"
             : isContinuousConversationRunning
@@ -25,11 +38,11 @@ public sealed class ContextWindowPolicyService : IContextWindowPolicy
                 : "fresh_turn";
 
         IReadOnlyList<TurnMemory> relevantTurns = reusedTaskContext
-            ? sessionTurns.TakeLast(2).ToArray()
+            ? recentTurns
             : [];
 
         IReadOnlyList<ConversationHistoryEntry> relevantConversationHistory = reusedTaskContext
-            ? conversationHistory.TakeLast(1).ToArray()
+            ? conversationHistory.TakeLast(MaximumConversationTurns).ToArray()
             : [];
 
         IReadOnlyList<CompanionScreenCapture> selectedScreenCaptures = SelectPlanningScreens(speechUnderstandingResult, observation);
@@ -127,6 +140,7 @@ public sealed class ContextWindowPolicyService : IContextWindowPolicy
             PreferredMusicSource = longTermMemory.PreferredMusicSource,
             CalendarConnectorConfigured = longTermMemory.CalendarConnectorConfigured,
             EmailConnectorConfigured = longTermMemory.EmailConnectorConfigured,
+            RememberedFacts = longTermMemory.RememberedFacts,
             RecentTargets = [],
             RecentSites = [],
             RecentTasks = []

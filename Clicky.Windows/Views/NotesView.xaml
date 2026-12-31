@@ -1,0 +1,103 @@
+<UserControl x:Class="Clicky.Windows.Views.NotesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:Clicky.Windows.Views">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="272"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- List -->
+        <Border BorderBrush="{DynamicResource Separator}" BorderThickness="0,0,1,0">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Notes" Style="{StaticResource LargeTitle}" Margin="20,42,20,12"/>
+                <Grid DockPanel.Dock="Top" Margin="16,0,16,10" Visibility="{Binding HasNotes, Converter={StaticResource VisibleWhenTrue}}">
+                    <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Tag="Search" Padding="28,0,8,0" AutomationProperties.Name="Search notes"
+                             Background="{DynamicResource ControlFill}" BorderBrush="Transparent"/>
+                    <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="13" HorizontalAlignment="Left" Margin="12,0,0,0" Foreground="{DynamicResource LabelSecondary}" IsHitTestVisible="False"/>
+                </Grid>
+                <Border DockPanel.Dock="Bottom" Background="{DynamicResource ControlFill}" CornerRadius="10" Margin="12,6,12,14" Padding="14,3,4,3"
+                        Visibility="{Binding CanUndoDelete, Converter={StaticResource VisibleWhenTrue}}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Undo" Style="{StaticResource PlainButton}" Click="UndoButton_Click"/>
+                        <TextBlock Text="Note deleted" Style="{StaticResource Body}" FontSize="13" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                    </DockPanel>
+                </Border>
+                <Grid>
+                    <TextBlock Text="No notes match your search." Style="{StaticResource Caption}" Margin="24,20" TextAlignment="Center"
+                               Visibility="{Binding HasNoMatches, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <ListBox ItemsSource="{Binding VisibleNotes}" SelectedItem="{Binding SelectedNote}" Background="Transparent" BorderThickness="0" Padding="10,0,4,10"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" IsSynchronizedWithCurrentItem="False" KeyDown="NoteList_KeyDown"
+                             VirtualizingPanel.IsVirtualizingWhenGrouping="True" AutomationProperties.Name="Notes">
+                        <ListBox.GroupStyle>
+                            <GroupStyle>
+                                <GroupStyle.HeaderTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="10,14,0,6"/>
+                                    </DataTemplate>
+                                </GroupStyle.HeaderTemplate>
+                            </GroupStyle>
+                        </ListBox.GroupStyle>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Foreground" Value="{DynamicResource LabelPrimary}"/>
+                                <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingStyle}"/>
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Surface" Background="Transparent" CornerRadius="10" Padding="10,9" Margin="0,0,0,2" Cursor="Hand">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Title}" Style="{StaticResource Headline}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Style="{StaticResource Caption}" FontSize="12.5" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,3,0,0">
+                                                        <Run Text="{Binding ShortTime, Mode=OneTime}" Foreground="{DynamicResource LabelPrimary}"/><Run Text="&#160;&#160;"/><Run Text="{Binding Preview, Mode=OneTime}"/>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{DynamicResource HoverFill}"/></Trigger>
+                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="Surface" Property="Background" Value="{DynamicResource SelectionFill}"/></Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                    </ListBox>
+                </Grid>
+            </DockPanel>
+        </Border>
+
+        <!-- Reader -->
+        <DockPanel Grid.Column="1" Background="{DynamicResource NoteBackground}" Visibility="{Binding HasSelection, Converter={StaticResource VisibleWhenTrue}}">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,40,16,0">
+                <Button Style="{StaticResource IconButton}" Content="&#xE8E7;" ToolTip="Smaller text" AutomationProperties.Name="Smaller text" Click="SmallerTextButton_Click"/>
+                <Button Style="{StaticResource IconButton}" Content="&#xE8E8;" ToolTip="Larger text" AutomationProperties.Name="Larger text" Click="LargerTextButton_Click"/>
+                <Border Width="1" Height="18" Background="{DynamicResource Separator}" Margin="8,0"/>
+                <Button x:Name="CopyButton" Style="{StaticResource IconButton}" Content="&#xE8C8;" ToolTip="Copy note" AutomationProperties.Name="Copy note" Click="CopyButton_Click"/>
+                <Button Style="{StaticResource IconButton}" Content="&#xE8A7;" ToolTip="Open in its own window" AutomationProperties.Name="Open in its own window" Click="PopOutButton_Click"/>
+                <Button Style="{StaticResource IconButton}" Content="&#xE74D;" ToolTip="Delete note" AutomationProperties.Name="Delete note" Click="DeleteButton_Click"/>
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Top" x:Name="NoteHeader" Margin="36,8,36,18">
+                <TextBlock Text="{Binding SelectedNote.LongTime}" Style="{StaticResource Caption}"/>
+                <TextBlock Text="{Binding SelectedNote.Title}" Style="{StaticResource LargeTitle}" Margin="0,4,0,0"/>
+            </StackPanel>
+            <views:NoteReader x:Name="Reader" NoteContent="{Binding SelectedNote.Content, FallbackValue=''}" TextScale="{Binding TextScale}" SideMargin="36"/>
+        </DockPanel>
+
+        <!-- Nothing to read yet -->
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" MaxWidth="340" Margin="24">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers><DataTrigger Binding="{Binding HasNotes}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <TextBlock Text="&#xE70B;" Style="{StaticResource Icon}" FontSize="44" Foreground="{DynamicResource LabelTertiary}" Margin="0,0,0,16"/>
+            <TextBlock Text="No notes yet" Style="{StaticResource Title}" TextAlignment="Center"/>
+            <TextBlock Text="Ask Clicky to &#8220;make study notes from this page&#8221; or &#8220;write that down&#8221;. Everything it writes is kept here."
+                       Style="{StaticResource Body}" Foreground="{DynamicResource LabelSecondary}" TextAlignment="Center" Margin="0,8,0,0"/>
+        </StackPanel>
+    </Grid>
+</UserControl>

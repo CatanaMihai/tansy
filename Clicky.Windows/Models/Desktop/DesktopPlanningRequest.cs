@@ -23,4 +23,6 @@ public sealed class DesktopPlanningRequest
     public required RuntimeCapabilityProfile RuntimeCapabilityProfile { get; init; }
     public required string Model { get; init; }
     public required string PlannerMode { get; init; }
+    public string FailedAttemptSummary { get; init; } = "";
+    public string StepsSoFar { get; init; } = "";
 }

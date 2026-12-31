@@ -94,6 +94,11 @@ public sealed class MediaControlExecutor
         // Resolve the target music app from the FULL catalog (Spotify, Apple Music, etc.)
         InstalledApp? mediaApp = await ResolveMediaAppAsync(targetApp, observation, cancellationToken);
 
+        if (mediaApp?.UriScheme == "music://")
+        {
+            return await PlayInAppleMusicAsync(action, query, cancellationToken);
+        }
+
         // Build a deep-link search URI when we know the app's scheme.
         string? searchUri = BuildSearchUri(mediaApp, query);
 
@@ -172,6 +177,29 @@ public sealed class MediaControlExecutor
         }
     }
 
+    private static async Task<DesktopExecutionResult> PlayInAppleMusicAsync(
+        DesktopAction action,
+        string query,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Starts Apple Music if needed, and brings it to the front.
+            Process.Start(new ProcessStartInfo { FileName = "music://music.apple.com/search", UseShellExecute = true });
+            await Task.Delay(800, cancellationToken);
+
+            string? nowPlaying = await AppleMusicPlaybackController.SearchAndPlayAsync(query, cancellationToken);
+            return nowPlaying is null
+                ? Fail(action, $"i searched apple music for {query}, but couldn't start it playing.")
+                : Success($"playing {nowPlaying}.");
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            ClickyWindowsLogger.LogException("MediaControlExecutor.PlayInAppleMusicAsync", exception);
+            return Fail(action, $"i couldn't get apple music to play {query}.");
+        }
+    }
+
     private async Task<InstalledApp?> ResolveMediaAppAsync(
         string? targetApp,
         DesktopObservation observation,
@@ -211,7 +239,6 @@ public sealed class MediaControlExecutor
 
         return mediaApp.UriScheme.TrimEnd(':') switch
         {
-            "music" => $"music://search?term={Uri.EscapeDataString(query)}",
             "spotify" => $"spotify:search:{Uri.EscapeDataString(query)}",
             _ => mediaApp.UriScheme + Uri.EscapeDataString(query)
         };

@@ -8,6 +8,7 @@ public sealed class SubscriptionPrompt
     public required string SystemPrompt { get; init; }
     public required IReadOnlyList<CompanionScreenCapture> ScreenCaptures { get; init; }
     public required string UserText { get; init; }
+    public bool CanSearchWeb { get; init; }
 
     // Each CLI call is a fresh session, so earlier turns are passed along as text.
     public static string FormatConversationHistory(IReadOnlyList<ConversationHistoryEntry> conversationHistory)

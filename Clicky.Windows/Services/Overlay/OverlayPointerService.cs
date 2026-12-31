@@ -16,6 +16,8 @@ public sealed class OverlayPointerService : IOverlayPointerService
 {
     private const double FollowOffsetX = 34;
     private const double FollowOffsetY = 28;
+    // The resting orb is small, so it can tuck in closer to the mouse.
+    private const double StandbyOffset = 20;
     private const double FollowSmoothing = 0.12;
     private const double MoveSmoothing = 0.14;
 
@@ -229,10 +231,12 @@ public sealed class OverlayPointerService : IOverlayPointerService
         hasInitializedPosition = true;
     }
 
-    private static (double X, double Y) GetFollowAnchor()
+    private (double X, double Y) GetFollowAnchor()
     {
         NativePoint cursor = GetPhysicalCursor();
-        return (cursor.X + FollowOffsetX, cursor.Y + FollowOffsetY);
+        return visualState == OverlayVisualState.Standby
+            ? (cursor.X + StandbyOffset, cursor.Y + StandbyOffset)
+            : (cursor.X + FollowOffsetX, cursor.Y + FollowOffsetY);
     }
 
     private static bool TryResolvePhysicalTarget(

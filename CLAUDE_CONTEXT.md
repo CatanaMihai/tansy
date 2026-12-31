@@ -31,11 +31,15 @@ Clicky should behave like a real desktop assistant on Windows:
 - WPF / .NET 8
 - central orchestration in `Core/ConversationOrchestrator.cs`
 - MVVM-style UI state flow
-- overlay/cursor window for visible assistant presence
+- overlay window with an orb beside the mouse for visible assistant presence
+- light and dark themes in `Themes/`, screens in `Views/`, typeset notes via `Services/Notes/NoteMarkup.cs` (see `AGENTS.md`)
 
 ### AI + speech
 
 - Default: the user's Claude or ChatGPT subscription through the installed CLI (`Services/Chat/Subscription/`), with local Whisper and Piper
+- The wake word listens to the microphone with the speakers' sound subtracted (`Services/Audio/EchoCanceller.cs`, `EchoCancelledMicrophoneStream.cs`). While a request is recorded, playing media is paused and all outputs are muted
+- Subscription modes act in steps: `lookAgain` in a reply makes `ContinueTaskAsync` take a new screenshot and carry on, up to seven looks
+- Subscription modes have their own prompt, reading context (selected text, page text, window close-up) and streamed speech; see `AGENTS.md`
 - Worker mode only:
 - AssemblyAI streaming transcription via Worker
 - Anthropic planning/reasoning via Worker
@@ -94,9 +98,7 @@ Clicky should behave like a real desktop assistant on Windows:
 1. Make Windows interaction reliable across apps and browser content
 2. Improve click calibration and verification across displays
 3. Reduce Anthropic token waste through scoped context and intent gating
-4. Add typed assistant mode
-5. Add movable learning-note overlays
-6. Expand study/coding/software-learning workflows
+4. Expand study/coding/software-learning workflows
 
 ## Current Known Weak Spots
 
@@ -108,7 +110,6 @@ Clicky should behave like a real desktop assistant on Windows:
   - scroll to bottom
   - continuous scroll
   - adjustable speed
-- learning-note overlays are not implemented yet
 - browser learning flows like Codecademy study planning are not implemented yet
 
 ## Token-Saving Rules

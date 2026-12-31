@@ -7,10 +7,6 @@ public sealed class OverlayWindowViewModel : INotifyPropertyChanged
 {
     private OverlayVisualState visualState = OverlayVisualState.Hidden;
     private string responseText = "";
-    private double pointerLeft = 120;
-    private double pointerTop = 120;
-    private double bubbleLeft = 166;
-    private double bubbleTop = 82;
     private Visibility pointerVisibility = Visibility.Collapsed;
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -54,46 +50,6 @@ public sealed class OverlayWindowViewModel : INotifyPropertyChanged
             responseText = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(BubbleVisibility));
-        }
-    }
-
-    public double PointerLeft
-    {
-        get => pointerLeft;
-        set
-        {
-            pointerLeft = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public double PointerTop
-    {
-        get => pointerTop;
-        set
-        {
-            pointerTop = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public double BubbleLeft
-    {
-        get => bubbleLeft;
-        set
-        {
-            bubbleLeft = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public double BubbleTop
-    {
-        get => bubbleTop;
-        set
-        {
-            bubbleTop = value;
-            OnPropertyChanged();
         }
     }
 

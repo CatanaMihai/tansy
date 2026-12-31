@@ -23,6 +23,7 @@ namespace Clicky.Windows;
 
 public partial class App : System.Windows.Application
 {
+    private readonly SingleInstance singleInstance = new();
     private ISystemControlService? systemControlService;
     private MainWindow? mainWindow;
     private TrayIconManager? trayIconManager;
@@ -39,6 +40,19 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
         RegisterGlobalExceptionHandlers();
+
+        bool startsInBackground = e.Args.Contains("--background");
+        if (!singleInstance.TryBecomeRunningCopy(e.Args.Contains(SingleInstance.RestartArgument)))
+        {
+            ClickyWindowsLogger.Log("App: Clicky is already running, so this copy is closing.");
+            if (!startsInBackground)
+            {
+                singleInstance.AskRunningCopyToOpen();
+            }
+
+            Shutdown();
+            return;
+        }
 
         windowsAppSettingsStore = new WindowsAppSettingsStore();
         RuntimeConfiguration runtimeConfiguration = WorkerProxyOptions.Load(windowsAppSettingsStore);
@@ -124,7 +138,9 @@ public partial class App : System.Windows.Application
             SubscriptionOptions.IsSubscriptionRuntimeMode(runtimeConfiguration.RuntimeMode));
 
         IWakeWordService? wakeWordService = runtimeConfiguration.InteractionOptions.WakeWordEnabled
-            ? new WindowsSpeechWakeWordService(runtimeConfiguration.InteractionOptions.WakeWord)
+            ? new WindowsSpeechWakeWordService(
+                runtimeConfiguration.InteractionOptions.WakeWord,
+                new WakeWordVerifier(runtimeConfiguration.LocalRuntimeOptions))
             : null;
 
         ConversationOrchestrator conversationOrchestrator = new(
@@ -175,11 +191,13 @@ public partial class App : System.Windows.Application
             mainWindow.ShowNotes();
         });
         // "--background" starts in the tray, without a window taking over the screen.
-        if (!e.Args.Contains("--background"))
+        if (!startsInBackground)
         {
             mainWindow.Show();
             mainWindow.Activate();
         }
+
+        singleInstance.WhenAskedToOpen(() => Dispatcher.BeginInvoke(mainWindow.BringForward));
 
         trayIconManager = new TrayIconManager(mainWindow, conversationOrchestrator);
         trayIconManager.Initialize();
@@ -238,6 +256,7 @@ public partial class App : System.Windows.Application
         return configuredProvider switch
         {
             "worker" => CreateWorkerSpeechPlaybackClient(localRuntimeOptions, workerProxyOptions),
+            "kokoro" => WithPiperBackup(new KokoroSpeechPlaybackClient(localRuntimeOptions), localRuntimeOptions),
             "piper" => new PiperSpeechPlaybackClient(localRuntimeOptions),
             "windows" => new WindowsSpeechPlaybackClient(localRuntimeOptions),
             _ => runtimeMode == "local"
@@ -248,21 +267,19 @@ public partial class App : System.Windows.Application
 
     private static ISpeechPlaybackClient CreateWorkerSpeechPlaybackClient(
         LocalRuntimeOptions localRuntimeOptions,
-        WorkerProxyOptions workerProxyOptions)
-    {
-        ElevenLabsSpeechPlaybackClient workerSpeechPlaybackClient = new(workerProxyOptions);
+        WorkerProxyOptions workerProxyOptions) =>
+        WithPiperBackup(new ElevenLabsSpeechPlaybackClient(workerProxyOptions), localRuntimeOptions);
 
+    private static ISpeechPlaybackClient WithPiperBackup(ISpeechPlaybackClient voice, LocalRuntimeOptions localRuntimeOptions)
+    {
         bool hasPiperConfigured =
             !string.IsNullOrWhiteSpace(localRuntimeOptions.PiperExecutablePath)
             && !string.IsNullOrWhiteSpace(localRuntimeOptions.PiperModelPath);
 
-        if (!hasPiperConfigured)
-        {
-            return workerSpeechPlaybackClient;
-        }
-
         return new FallbackSpeechPlaybackClient(
-            workerSpeechPlaybackClient,
-            new PiperSpeechPlaybackClient(localRuntimeOptions));
+            voice,
+            hasPiperConfigured
+                ? new PiperSpeechPlaybackClient(localRuntimeOptions, startsAhead: false)
+                : new WindowsSpeechPlaybackClient(localRuntimeOptions));
     }
 }

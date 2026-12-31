@@ -1,9 +1,10 @@
+using System.Threading.Channels;
 using Clicky.Windows.Contracts;
 using Clicky.Windows.Infrastructure;
 
 namespace Clicky.Windows.Services.Audio;
 
-public sealed class FallbackSpeechPlaybackClient : ISpeechPlaybackClient
+public sealed class FallbackSpeechPlaybackClient : ISpeechPlaybackClient, IDisposable
 {
     private readonly ISpeechPlaybackClient primaryClient;
     private readonly ISpeechPlaybackClient fallbackClient;
@@ -33,6 +34,52 @@ public sealed class FallbackSpeechPlaybackClient : ISpeechPlaybackClient
             ClickyWindowsLogger.LogException("FallbackSpeechPlaybackClient.PrimaryFailed", exception);
             await fallbackClient.SpeakTextAsync(text, cancellationToken);
         }
+    }
+
+    public async Task SpeakSentencesAsync(IAsyncEnumerable<string> sentences, CancellationToken cancellationToken)
+    {
+        // Each voice gets its own copy, so the backup can say the whole answer.
+        Channel<string> primarySentences = Channel.CreateUnbounded<string>();
+        Channel<string> fallbackSentences = Channel.CreateUnbounded<string>();
+        Task copyingTask = CopySentencesAsync();
+        try
+        {
+            await primaryClient.SpeakSentencesAsync(primarySentences.Reader.ReadAllAsync(cancellationToken), cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            ClickyWindowsLogger.LogException("FallbackSpeechPlaybackClient.PrimaryFailed", exception);
+            await fallbackClient.SpeakSentencesAsync(fallbackSentences.Reader.ReadAllAsync(cancellationToken), cancellationToken);
+        }
+
+        await copyingTask;
+
+        async Task CopySentencesAsync()
+        {
+            try
+            {
+                await foreach (string sentence in sentences.WithCancellation(cancellationToken))
+                {
+                    primarySentences.Writer.TryWrite(sentence);
+                    fallbackSentences.Writer.TryWrite(sentence);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The voice that is speaking reports the cancellation.
+            }
+            finally
+            {
+                primarySentences.Writer.TryComplete();
+                fallbackSentences.Writer.TryComplete();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        (primaryClient as IDisposable)?.Dispose();
+        (fallbackClient as IDisposable)?.Dispose();
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)

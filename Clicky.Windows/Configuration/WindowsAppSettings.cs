@@ -16,6 +16,10 @@ public sealed class WindowsAppSettings
     public string PiperExecutablePath { get; init; } = "";
     public string PiperModelPath { get; init; } = "";
     public int? PiperSpeakerId { get; init; }
+    public string KokoroFolderPath { get; init; } = LocalRuntimeOptions.DefaultKokoroFolderPath;
+    public string KokoroVoiceName { get; init; } = LocalRuntimeOptions.DefaultKokoroVoiceName;
+    // 1 is the voice's normal pace.
+    public double VoiceSpeed { get; init; } = LocalRuntimeOptions.DefaultVoiceSpeed;
 
     public string LifeTrackerApiUrl { get; init; } = LifeTrackerOptions.DefaultBaseUrl;
 

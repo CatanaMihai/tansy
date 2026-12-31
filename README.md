@@ -1,117 +1,144 @@
-# Clicky for Windows
+<p align="center">
+  <img src="docs/images/icon.png" width="72" alt="">
+</p>
 
-This is a standalone Windows-only Clicky repository, extracted from the mixed macOS/Windows project so it can evolve independently.
+<h1 align="center">Clicky for Windows</h1>
 
-## Included
+<p align="center">
+  A voice assistant that sees your screen, explains what you are looking at and does things on your PC.<br>
+  It runs on the Claude or ChatGPT subscription you already have.
+</p>
 
-- `Clicky.Windows/` - the native Windows desktop companion app
-- `worker/` - the Cloudflare Worker proxy used by the Windows app
-- `KNOWN_ISSUES_WINDOWS.md` - current Windows-specific gaps and follow-up work
-- `AGENTS.md` - coding-agent instructions for this extracted repo
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
+    <img src="docs/images/home-light.png" width="820" alt="A conversation with Clicky about a statistics question">
+  </picture>
+</p>
 
-## What Was Excluded
+Say "Clicky", or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>, and ask:
 
-The standalone repo intentionally leaves out:
+- "Explain this." It looks at the text you selected, then what your mouse is on, then the window you are using.
+- "Make study notes from this page."
+- "Quiz me on what I'm reading."
+- "Skip to halfway through the song", "open Edge", "minimise everything".
+- "My statistics exam is on 12 May." It remembers what you tell it.
 
-- macOS source and Xcode project files
-- existing build output (`bin/`, `obj/`)
-- local Worker secrets (`worker/.dev.vars`)
-- local Wrangler state (`worker/.wrangler/`)
+A small orb follows your mouse and shows when Clicky is listening, thinking or pointing at something.
 
-## Use Your Own Claude or ChatGPT Subscription
+## Notes you can read
 
-No API keys and no Worker needed. Clicky launches the official CLI you are already signed in to:
+Ask for notes and they appear beside your work, with headings, formulas, key ideas and examples set apart. They are saved under Notes to read later.
 
-| Brain (in Settings) | Uses | One-time setup |
-|---|---|---|
-| `claude` (default) | Claude Pro/Max | install Claude Code, run `claude`, sign in |
-| `codex` | ChatGPT Plus/Pro | `npm install -g @openai/codex`, then `codex login` |
-| `worker` | paid API keys | see Worker below |
-| `local` | Ollama | run Ollama |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/notes-dark.png">
+    <img src="docs/images/notes-light.png" width="820" alt="The Notes screen showing a note on Bayes' theorem">
+  </picture>
+</p>
 
-In `claude` and `codex` modes speech recognition is local (whisper.cpp) and the voice is local (Piper, or the Windows voice when the TTS provider is blank). Set the Whisper paths in Settings.
+<table>
+  <tr>
+    <td width="36%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/note-dark.png">
+        <img src="docs/images/note-light.png" alt="A note in its own small window">
+      </picture>
+    </td>
+    <td width="64%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">
+        <img src="docs/images/settings-light.png" alt="The Settings screen">
+      </picture>
+    </td>
+  </tr>
+</table>
 
-In these modes Clicky is a general assistant and study helper:
+## Set it up
 
-- "Explain this" refers to the text you have selected, then what the mouse is on, then the window you are using. Clicky reads the page text as well as a close-up picture of the window, and both are sent to Claude or ChatGPT with your request.
-- It speaks while the answer is still being written, puts formulas and study notes in a note (kept in `%LOCALAPPDATA%\Clicky\notes.json` and listed under Notes), and remembers facts you tell it, such as exam dates (stored in `%LOCALAPPDATA%\Clicky\assistant-memory.json`).
-- News, scores and similar questions use a separate web search in `claude` mode. It gets the question only, never your screen.
-- Press the shortcut to interrupt an answer. Saying "Clicky stop" only works while it is not talking, because it would otherwise react to its own voice.
+You need Windows 10 or 11, a microphone and the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
 
-The default Claude model is `opus`. `sonnet` uses less of your plan's allowance but made more mistakes when checking maths.
+**1. Sign in to the assistant you pay for**
 
-Requests count toward your plan's normal usage limits. This is for personal use on your own machine: Anthropic does not allow third-party products to offer Claude subscription login to other people.
+| Subscription | What to do |
+|---|---|
+| Claude Pro or Max | Install [Claude Code](https://code.claude.com/docs), run `claude` and sign in |
+| ChatGPT Plus or Pro | Run `npm install -g @openai/codex`, then `codex login` |
 
-## Windows App
+**2. Add speech recognition**
 
-### Build
+Download [whisper.cpp for Windows](https://github.com/ggml-org/whisper.cpp/releases), and `ggml-small.en.bin` and `ggml-base.en.bin` from the [whisper.cpp models](https://huggingface.co/ggerganov/whisper.cpp/tree/main). Keep both models in one folder. The small one writes down what you say, and the base one checks that you really said "Clicky".
+
+**3. Build and open Clicky**
 
 ```powershell
-dotnet build "Clicky.Windows/Clicky.Windows.csproj"
+git clone https://github.com/CatanaMihai/clicky-windows.git
+cd clicky-windows
+dotnet build Clicky.Windows/Clicky.Windows.csproj
+.\Clicky.Windows\bin\Debug\net8.0-windows10.0.17763.0\Clicky.Windows.exe
 ```
 
-### Run
+**4. Choose your settings**
 
-```powershell
-dotnet run --project "Clicky.Windows/Clicky.Windows.csproj"
-```
+- Under Advanced, set the speech recognition program (`whisper-cli.exe`) and model (`ggml-small.en.bin`).
+- Under Intelligence, choose Claude or ChatGPT.
+- Turn on Wake word if you want to say "Clicky". It is off to begin with, and <kbd>Ctrl</kbd> + <kbd>Alt</kbd> always works.
 
-## Worker
+Then choose Save and restart. Closing the window keeps Clicky running by the clock. To quit, right-click its icon there. Add `--background` to a shortcut to start it without a window.
 
-### Install
+### A more natural voice (optional)
+
+Clicky speaks with the Windows voice unless you add another. Kokoro sounds the most natural, and runs on your PC:
+
+1. Put `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the [kokoro-onnx releases](https://github.com/thewh1teagle/kokoro-onnx/releases) in `C:\tools\kokoro`.
+2. In that folder, run `python -m venv venv`, then `venv\Scripts\python -m pip install kokoro-onnx`.
+3. Choose Kokoro, a speaker and a speed under Settings.
+
+[Piper](https://github.com/rhasspy/piper/releases) is also supported.
+
+## What leaves your PC
+
+- **Stays on your PC:** the wake word, speech recognition, the Kokoro, Piper and Windows voices, your notes and what Clicky remembers. The last two are in `%LOCALAPPDATA%\Clicky`.
+- **Goes to Claude or ChatGPT when you ask something:** your request, relevant memory, a picture of your screen, and text from the window you are using.
+- **Your sign-in:** Clicky starts the official Claude Code or Codex program and never reads its login details.
+
+Requests count towards your plan's usual limits. Subscription mode is for personal use on your own PC. Anthropic does not allow products to offer Claude subscription login to other people.
+
+## Good to know
+
+- Clicky can control your PC, so watch what it does. It asks before actions such as closing unsaved work, but it can still make mistakes.
+- Clicking inside web pages and some apps is not fully reliable yet. See the [known issues](KNOWN_ISSUES_WINDOWS.md).
+- Speech recognition is set up for English.
+- While Clicky is talking, use <kbd>Ctrl</kbd> + <kbd>Alt</kbd> to interrupt it.
+- The default Claude model is Opus. Sonnet uses less of your allowance, but made more mistakes when checking maths.
+
+## Other ways to run it
+
+- **Local:** answers come from [Ollama](https://ollama.com). Choose it under Intelligence.
+- **API keys:** answers come through your own Cloudflare Worker, with Anthropic, AssemblyAI and ElevenLabs keys.
+
+To use the Worker, copy `worker/.dev.vars.example` to `worker/.dev.vars`, fill in your keys, set `ELEVENLABS_VOICE_ID` in `worker/wrangler.toml`, and run:
 
 ```powershell
 cd worker
 npm install
-```
-
-### Local secrets
-
-Create `worker/.dev.vars` with:
-
-```env
-ANTHROPIC_API_KEY=...
-ASSEMBLYAI_API_KEY=...
-ELEVENLABS_API_KEY=...
-```
-
-The Worker also expects `ELEVENLABS_VOICE_ID` in `worker/wrangler.toml`.
-
-### Local dev
-
-```powershell
-cd worker
 npx wrangler dev
 ```
 
-## Windows App Configuration
+Then choose it in Settings with the address `http://localhost:8787`. Calendar and email reading is optional and described in [connectors/nylas-local](connectors/nylas-local/README.md).
 
-The Windows app checks worker URLs in this order:
+## Working on the code
 
-1. `CLICKY_WINDOWS_WORKER_BASE_URL`
-2. `CLICKY_WORKER_BASE_URL`
-3. `%LOCALAPPDATA%\\Clicky\\windows-settings.json`
+| Folder | What is in it |
+|---|---|
+| `Clicky.Windows/` | The app (WPF, .NET 8) |
+| `worker/` | The optional Cloudflare Worker |
+| `connectors/` | The optional calendar and email connector |
 
-Example settings file:
+[AGENTS.md](AGENTS.md) explains how it fits together.
 
-```json
-{
-  "runtimeMode": "worker",
-  "workerBaseUrl": "http://localhost:8787"
-}
-```
+## Credits
 
-## Suggested New Repo Setup
+Based on [Clicky](https://github.com/farzaa/clicky) for macOS by Farza. This is an independent Windows version, not the official Clicky app.
 
-From this folder:
-
-```powershell
-git init
-git add .
-git commit -m "Initial Windows Clicky extraction"
-```
-
-## Notes
-
-- The Windows app build was verified successfully from this standalone root before cleanup.
-- `worker/.dev.vars` is intentionally excluded. Copy `worker/.dev.vars.example` and fill in your local keys.
+Released under the [MIT License](LICENSE).

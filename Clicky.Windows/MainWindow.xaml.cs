@@ -146,7 +146,7 @@ public partial class MainWindow : Window
                 restartStartInfo = new ProcessStartInfo
                 {
                     FileName = currentExecutablePath,
-                    Arguments = $"\"{assemblyPath}\"",
+                    Arguments = $"\"{assemblyPath}\" {SingleInstance.RestartArgument}",
                     UseShellExecute = true,
                     WorkingDirectory = AppContext.BaseDirectory
                 };
@@ -156,6 +156,7 @@ public partial class MainWindow : Window
                 restartStartInfo = new ProcessStartInfo
                 {
                     FileName = currentExecutablePath,
+                    Arguments = SingleInstance.RestartArgument,
                     UseShellExecute = true,
                     WorkingDirectory = AppContext.BaseDirectory
                 };

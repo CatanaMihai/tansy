@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\Clicky.ico" />
+    <None Include="Services\Audio\kokoro_speak.py" Link="kokoro_speak.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

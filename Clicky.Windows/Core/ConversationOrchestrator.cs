@@ -2209,11 +2209,13 @@ public sealed class ConversationOrchestrator
             while (hasStarted && !stopPhraseRequested && !continuousModeCts.IsCancellationRequested)
             {
                 bool gotSpeech = await RunOneAutoTurnAsync(firstTurn, continuousModeCts.Token);
+                // Only noise straight after the wake word means that nobody called.
+                bool wasFalseAlarm = firstTurn && consecutiveNoiseOnlyTurnCount > 0;
                 firstTurn = false;
                 await holdPlaybackTask;
 
                 // Once Clicky has started a song or a video, the user wants to hear it.
-                if (!gotSpeech || await mediaSessionService.HasPlaybackStartedSinceHoldAsync(CancellationToken.None) || stopPhraseRequested || consecutiveNoiseOnlyTurnCount >= MaximumNoiseOnlyTurns || !interactionOptions.ContinuousConversationEnabled)
+                if (!gotSpeech || wasFalseAlarm || await mediaSessionService.HasPlaybackStartedSinceHoldAsync(CancellationToken.None) || stopPhraseRequested || consecutiveNoiseOnlyTurnCount >= MaximumNoiseOnlyTurns || !interactionOptions.ContinuousConversationEnabled)
                 {
                     break;
                 }

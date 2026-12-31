@@ -52,38 +52,11 @@ Scrolling is improved, but the following still need a proper browser-surface imp
 
 Scoped context and intent gating are now in place, but the Windows assistant still needs:
 
-- better suppression of ambient speech and music
 - tighter conversation-open timeouts
 - stronger typed-vs-voice context reuse rules
 - better visibility into when Anthropic calls are skipped vs used
 
-## 5. Typed assistant mode
-
-**Status:** Not implemented
-
-The app still needs a first-class typed-input mode so users can ask software questions without speaking.
-
-Priority use cases:
-
-- office help desk / training
-- architecture and CAD software guidance
-- coding help
-- quiet environments
-
-## 6. Learning overlays
-
-**Status:** Not implemented
-
-The app still needs movable and closable written overlay notes that stay on screen while Clicky explains how to do something.
-
-Priority use cases:
-
-- learning a new software package
-- coding walkthroughs
-- study sessions
-- multi-step process guidance
-
-## 7. Study and browser learning assistant flows
+## 5. Study and browser learning assistant flows
 
 **Status:** Not implemented
 
@@ -98,7 +71,7 @@ Example target flow:
 - Clicky suggests projects
 - Clicky helps schedule the learning plan
 
-## 8. Broader proper-assistant workflows
+## 6. Broader proper-assistant workflows
 
 **Status:** Early foundation only
 

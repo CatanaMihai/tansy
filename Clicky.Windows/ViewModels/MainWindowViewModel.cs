@@ -27,6 +27,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private string editablePiperExecutablePath;
     private string editablePiperModelPath;
     private string editablePiperSpeakerId;
+    private string editableKokoroFolderPath;
+    private string editableKokoroVoiceName;
+    private string editableVoiceSpeed;
     private string workerSettingsStatusText;
     private bool wakeWordEnabled;
     private string wakeWord;
@@ -68,14 +71,32 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public IReadOnlyList<SettingChoice> VoiceChoices { get; } =
     [
         new("", "Automatic"),
+        new("kokoro", "Natural (Kokoro)"),
         new("piper", "Piper"),
         new("windows", "Windows voice"),
         new("worker", "ElevenLabs (Worker)")
+    ];
+    public IReadOnlyList<SettingChoice> KokoroVoiceChoices { get; } =
+    [
+        new("af_heart", "Heart, American woman"),
+        new("am_michael", "Michael, American man"),
+        new("bf_emma", "Emma, British woman"),
+        new("bm_george", "George, British man"),
+        new("bm_fable", "Fable, British man")
+    ];
+    public IReadOnlyList<SettingChoice> VoiceSpeedChoices { get; } =
+    [
+        new("0.85", "Slow"),
+        new("0.95", "Relaxed"),
+        new("1.05", "Normal"),
+        new("1.2", "Fast")
     ];
     public bool IsClaudeMode => RuntimeMode == SubscriptionOptions.ClaudeRuntimeMode;
     public bool IsCodexMode => RuntimeMode == SubscriptionOptions.CodexRuntimeMode;
     public bool IsWorkerMode => RuntimeMode == "worker";
     public bool IsLocalMode => RuntimeMode == "local";
+    public bool UsesKokoroVoice => EditableTtsProvider == "kokoro";
+    public bool HasVoiceSpeed => EditableTtsProvider != "worker";
     public bool UsesPiperVoice => EditableTtsProvider == "piper";
     public bool UsesWindowsVoice => EditableTtsProvider is "" or "windows";
 
@@ -87,11 +108,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public string EditableWhisperExecutablePath { get => editableWhisperExecutablePath; set { editableWhisperExecutablePath = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
     public string EditableWhisperModelPath { get => editableWhisperModelPath; set { editableWhisperModelPath = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
     public string EditableWhisperLanguage { get => editableWhisperLanguage; set { editableWhisperLanguage = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
-    public string EditableTtsProvider { get => editableTtsProvider; set { editableTtsProvider = value; OnPropertyChanged(); OnPropertyChanged(nameof(UsesPiperVoice)); OnPropertyChanged(nameof(UsesWindowsVoice)); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableTtsProvider { get => editableTtsProvider; set { editableTtsProvider = value; OnPropertyChanged(); OnPropertyChanged(nameof(UsesKokoroVoice)); OnPropertyChanged(nameof(HasVoiceSpeed)); OnPropertyChanged(nameof(UsesPiperVoice)); OnPropertyChanged(nameof(UsesWindowsVoice)); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
     public string EditableLocalTtsVoiceName { get => editableLocalTtsVoiceName; set { editableLocalTtsVoiceName = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
     public string EditablePiperExecutablePath { get => editablePiperExecutablePath; set { editablePiperExecutablePath = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
     public string EditablePiperModelPath { get => editablePiperModelPath; set { editablePiperModelPath = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
     public string EditablePiperSpeakerId { get => editablePiperSpeakerId; set { editablePiperSpeakerId = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableKokoroFolderPath { get => editableKokoroFolderPath; set { editableKokoroFolderPath = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableKokoroVoiceName { get => editableKokoroVoiceName; set { editableKokoroVoiceName = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
+    public string EditableVoiceSpeed { get => editableVoiceSpeed; set { editableVoiceSpeed = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
     public string WorkerSettingsStatusText { get => workerSettingsStatusText; set { workerSettingsStatusText = value; OnPropertyChanged(); } }
     public bool WakeWordEnabled { get => wakeWordEnabled; set { wakeWordEnabled = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
     public string WakeWord { get => wakeWord; set { wakeWord = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasUnsavedSettings)); } }
@@ -302,6 +326,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         editablePiperExecutablePath = initializedRuntimeConfiguration.LocalRuntimeOptions.PiperExecutablePath;
         editablePiperModelPath = initializedRuntimeConfiguration.LocalRuntimeOptions.PiperModelPath;
         editablePiperSpeakerId = initializedRuntimeConfiguration.LocalRuntimeOptions.PiperSpeakerId?.ToString() ?? "";
+        editableKokoroFolderPath = initializedRuntimeConfiguration.LocalRuntimeOptions.KokoroFolderPath;
+        editableKokoroVoiceName = initializedRuntimeConfiguration.LocalRuntimeOptions.KokoroVoiceName;
+        editableVoiceSpeed = initializedRuntimeConfiguration.LocalRuntimeOptions.VoiceSpeed.ToString(System.Globalization.CultureInfo.InvariantCulture);
         wakeWordEnabled = initializedRuntimeConfiguration.InteractionOptions.WakeWordEnabled;
         wakeWord = initializedRuntimeConfiguration.InteractionOptions.WakeWord;
         continuousConversationEnabled = initializedRuntimeConfiguration.InteractionOptions.ContinuousConversationEnabled;
@@ -372,9 +399,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         }
 
         string trimmedTtsProvider = EditableTtsProvider.Trim().ToLowerInvariant();
-        if (trimmedTtsProvider.Length > 0 && trimmedTtsProvider is not ("worker" or "windows" or "piper"))
+        if (trimmedTtsProvider.Length > 0 && trimmedTtsProvider is not ("worker" or "windows" or "piper" or "kokoro"))
         {
-            WorkerSettingsStatusText = "TTS provider must be blank, 'worker', 'windows', or 'piper'.";
+            WorkerSettingsStatusText = "Choose one of the voices in the list.";
             return false;
         }
 
@@ -412,6 +439,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             PiperExecutablePath = EditablePiperExecutablePath.Trim(),
             PiperModelPath = EditablePiperModelPath.Trim(),
             PiperSpeakerId = int.TryParse(EditablePiperSpeakerId.Trim(), out int speakerId) ? speakerId : null,
+            KokoroFolderPath = EditableKokoroFolderPath.Trim(),
+            KokoroVoiceName = EditableKokoroVoiceName,
+            // A speed set by hand in the file is not in the list, so the box is empty and it is kept.
+            VoiceSpeed = double.TryParse(EditableVoiceSpeed, System.Globalization.CultureInfo.InvariantCulture, out double voiceSpeed) ? voiceSpeed : savedSettings.VoiceSpeed,
             LifeTrackerApiUrl = savedSettings.LifeTrackerApiUrl,
             ContinuousTimeoutSeconds = savedSettings.ContinuousTimeoutSeconds,
             WakeWordEnabled = WakeWordEnabled,

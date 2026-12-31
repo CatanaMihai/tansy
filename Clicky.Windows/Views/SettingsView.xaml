@@ -77,6 +77,14 @@
                     <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Voice">
                         <ComboBox Width="240" ItemsSource="{Binding VoiceChoices}" SelectedValue="{Binding EditableTtsProvider}" SelectedValuePath="Value" DisplayMemberPath="Label" AutomationProperties.Name="Voice"/>
                     </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding UsesKokoroVoice, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Speaker" Visibility="{Binding UsesKokoroVoice, Converter={StaticResource VisibleWhenTrue}}">
+                        <ComboBox Width="240" ItemsSource="{Binding KokoroVoiceChoices}" SelectedValue="{Binding EditableKokoroVoiceName}" SelectedValuePath="Value" DisplayMemberPath="Label" AutomationProperties.Name="Speaker"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding HasVoiceSpeed, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Speaking speed" Visibility="{Binding HasVoiceSpeed, Converter={StaticResource VisibleWhenTrue}}">
+                        <ComboBox Width="240" ItemsSource="{Binding VoiceSpeedChoices}" SelectedValue="{Binding EditableVoiceSpeed}" SelectedValuePath="Value" DisplayMemberPath="Label" AutomationProperties.Name="Speaking speed"/>
+                    </HeaderedContentControl>
                     <Border Style="{StaticResource RowDivider}" Visibility="{Binding UsesWindowsVoice, Converter={StaticResource VisibleWhenTrue}}"/>
                     <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Windows voice name" Visibility="{Binding UsesWindowsVoice, Converter={StaticResource VisibleWhenTrue}}">
                         <TextBox Width="280" Text="{Binding EditableLocalTtsVoiceName, UpdateSourceTrigger=PropertyChanged}" Tag="Default" AutomationProperties.Name="Windows voice name"/>
@@ -170,6 +178,10 @@
                     <Border Style="{StaticResource RowDivider}"/>
                     <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Piper program" Tag="piper.exe">
                         <TextBox Width="280" Text="{Binding EditablePiperExecutablePath, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Piper program"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Kokoro folder" Tag="Where the natural voice is installed">
+                        <TextBox Width="280" Text="{Binding EditableKokoroFolderPath, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Kokoro folder"/>
                     </HeaderedContentControl>
                     <TextBlock Text="{Binding SettingsFilePath, StringFormat=Saved in {0}}" Style="{StaticResource Caption}" Margin="16,8,16,4"/>
                     </StackPanel></Expander>

@@ -77,7 +77,10 @@ public sealed class WorkerProxyOptions
                 LocalTtsVoiceName = windowsAppSettings.LocalTtsVoiceName,
                 PiperExecutablePath = windowsAppSettings.PiperExecutablePath,
                 PiperModelPath = windowsAppSettings.PiperModelPath,
-                PiperSpeakerId = windowsAppSettings.PiperSpeakerId
+                PiperSpeakerId = windowsAppSettings.PiperSpeakerId,
+                KokoroFolderPath = windowsAppSettings.KokoroFolderPath,
+                KokoroVoiceName = windowsAppSettings.KokoroVoiceName,
+                VoiceSpeed = Math.Clamp(windowsAppSettings.VoiceSpeed, 0.5, 2)
             },
             InteractionOptions = new AssistantInteractionOptions
             {

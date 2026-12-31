@@ -1,27 +1,26 @@
 using Clicky.Windows.Contracts;
 using Clicky.Windows.Models;
-using System.Windows;
-using System.Windows.Threading;
+using System.Diagnostics;
 using WinFormsScreen = System.Windows.Forms.Screen;
 
 namespace Clicky.Windows.Services.Overlay;
 
-// Renders the companion cursor across a mixed-DPI multi-monitor desktop. Because a
-// single WPF window cannot be coordinate-correct across monitors with different DPI,
-// this service creates one transparent overlay window per monitor (each gets its own
-// correct per-monitor DPI) and draws the companion in whichever monitor currently
-// contains it. All motion math is done in physical virtual-desktop pixels; each
-// window converts to its own DIP space when placing the companion.
+// Moves the companion orb across all monitors, which may have different scales. All motion is
+// worked out in physical desktop pixels, and the overlay of each monitor draws the companion
+// while it is there.
 public sealed class OverlayPointerService : IOverlayPointerService
 {
     private const double FollowOffsetX = 34;
     private const double FollowOffsetY = 28;
     // The resting orb is small, so it can tuck in closer to the mouse.
     private const double StandbyOffset = 20;
-    private const double FollowSmoothing = 0.12;
-    private const double MoveSmoothing = 0.14;
+    // How long the orb takes to cover about two thirds of the way. Based on time and not on
+    // steps, so that it moves the same on every monitor.
+    private const double FollowSeconds = 0.06;
+    private const double MoveSeconds = 0.11;
+    private const double SettledDistance = 0.3;
 
-    private readonly DispatcherTimer animationTimer;
+    private readonly FrameClock frameClock;
     private readonly List<MonitorOverlay> monitorOverlays = [];
 
     private OverlayVisualState visualState = OverlayVisualState.Hidden;
@@ -33,6 +32,10 @@ public sealed class OverlayPointerService : IOverlayPointerService
     private double desiredFixedX;
     private double desiredFixedY;
     private bool hasInitializedPosition;
+    private long lastFrameTime;
+    // Read by the frame clock's thread.
+    private volatile bool isSettled;
+    private NativePoint settledCursor;
 
     private enum CompanionMotionMode
     {
@@ -40,34 +43,23 @@ public sealed class OverlayPointerService : IOverlayPointerService
         MoveToFixed
     }
 
-    private sealed class MonitorOverlay
-    {
-        public required OverlayWindow Window { get; init; }
-        public required OverlayWindowViewModel ViewModel { get; init; }
-    }
-
     public OverlayPointerService()
     {
-        animationTimer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromMilliseconds(16)
-        };
-        animationTimer.Tick += HandleAnimationTick;
+        frameClock = new FrameClock(System.Windows.Application.Current.Dispatcher, NeedsFrame, RenderFrame);
     }
 
     public Task HideAsync(CancellationToken cancellationToken)
     {
         return ExecuteOnUiThreadAsync(() =>
         {
-            animationTimer.Stop();
+            frameClock.Stop();
             visualState = OverlayVisualState.Hidden;
             responseText = "";
             foreach (MonitorOverlay overlay in monitorOverlays)
             {
                 overlay.ViewModel.VisualState = OverlayVisualState.Hidden;
                 overlay.ViewModel.ResponseText = "";
-                overlay.ViewModel.PointerVisibility = Visibility.Collapsed;
-                overlay.Window.Hide();
+                overlay.Hide();
             }
         });
     }
@@ -175,38 +167,42 @@ public sealed class OverlayPointerService : IOverlayPointerService
 
     private void EnsureTimerRunning()
     {
-        if (!animationTimer.IsEnabled)
-        {
-            animationTimer.Start();
-        }
+        isSettled = false;
+        frameClock.Start();
     }
 
-    private void HandleAnimationTick(object? sender, EventArgs e)
+    private bool NeedsFrame()
+    {
+        if (!isSettled)
+        {
+            return true;
+        }
+
+        NativePoint cursor = GetPhysicalCursor();
+        return cursor.X != settledCursor.X || cursor.Y != settledCursor.Y;
+    }
+
+    private void RenderFrame()
     {
         if (visualState == OverlayVisualState.Hidden)
         {
             return;
         }
 
-        double desiredX;
-        double desiredY;
-        double smoothing;
+        long now = Stopwatch.GetTimestamp();
+        // After a rest or a hiccup, carry on smoothly instead of jumping.
+        double elapsedSeconds = Math.Min(Stopwatch.GetElapsedTime(lastFrameTime, now).TotalSeconds, 0.05);
+        lastFrameTime = now;
 
-        if (motionMode == CompanionMotionMode.Follow)
-        {
-            (desiredX, desiredY) = GetFollowAnchor();
-            smoothing = FollowSmoothing;
-        }
-        else
-        {
-            desiredX = desiredFixedX;
-            desiredY = desiredFixedY;
-            smoothing = MoveSmoothing;
-        }
+        NativePoint cursor = GetPhysicalCursor();
+        bool isFollowing = motionMode == CompanionMotionMode.Follow;
+        (double desiredX, double desiredY) = isFollowing ? GetFollowAnchor(cursor) : (desiredFixedX, desiredFixedY);
+        double share = 1 - Math.Exp(-elapsedSeconds / (isFollowing ? FollowSeconds : MoveSeconds));
+        currentX += (desiredX - currentX) * share;
+        currentY += (desiredY - currentY) * share;
 
-        currentX += (desiredX - currentX) * smoothing;
-        currentY += (desiredY - currentY) * smoothing;
-
+        settledCursor = cursor;
+        isSettled = Math.Abs(desiredX - currentX) < SettledDistance && Math.Abs(desiredY - currentY) < SettledDistance;
         PlaceCompanionInActiveMonitor();
     }
 
@@ -214,7 +210,7 @@ public sealed class OverlayPointerService : IOverlayPointerService
     {
         foreach (MonitorOverlay overlay in monitorOverlays)
         {
-            overlay.Window.PlaceCompanion(currentX, currentY);
+            overlay.PlaceCompanion(currentX, currentY);
         }
     }
 
@@ -225,15 +221,14 @@ public sealed class OverlayPointerService : IOverlayPointerService
             return;
         }
 
-        (double anchorX, double anchorY) = GetFollowAnchor();
+        (double anchorX, double anchorY) = GetFollowAnchor(GetPhysicalCursor());
         currentX = anchorX;
         currentY = anchorY;
         hasInitializedPosition = true;
     }
 
-    private (double X, double Y) GetFollowAnchor()
+    private (double X, double Y) GetFollowAnchor(NativePoint cursor)
     {
-        NativePoint cursor = GetPhysicalCursor();
         return visualState == OverlayVisualState.Standby
             ? (cursor.X + StandbyOffset, cursor.Y + StandbyOffset)
             : (cursor.X + FollowOffsetX, cursor.Y + FollowOffsetY);
@@ -280,17 +275,7 @@ public sealed class OverlayPointerService : IOverlayPointerService
 
         foreach (WinFormsScreen screen in WinFormsScreen.AllScreens)
         {
-            OverlayWindowViewModel viewModel = new();
-            OverlayWindow window = new()
-            {
-                DataContext = viewModel,
-                MonitorPhysicalLeft = screen.Bounds.Left,
-                MonitorPhysicalTop = screen.Bounds.Top,
-                MonitorPhysicalWidth = screen.Bounds.Width,
-                MonitorPhysicalHeight = screen.Bounds.Height
-            };
-
-            monitorOverlays.Add(new MonitorOverlay { Window = window, ViewModel = viewModel });
+            monitorOverlays.Add(new MonitorOverlay(screen.Bounds));
         }
     }
 
@@ -307,12 +292,7 @@ public sealed class OverlayPointerService : IOverlayPointerService
     {
         foreach (MonitorOverlay overlay in monitorOverlays)
         {
-            if (!overlay.Window.IsVisible)
-            {
-                overlay.Window.Show();
-            }
-
-            overlay.Window.ApplyMonitorBounds();
+            overlay.Show();
         }
 
         // Render the companion immediately so it appears without waiting a tick.

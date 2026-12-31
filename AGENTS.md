@@ -19,7 +19,7 @@ It includes:
 - **Speech-to-Text**: AssemblyAI streaming via Worker, plus local fallback providers
 - **Planning/Reasoning**: Anthropic via Worker `/plan` and `/chat`
 - **Text-to-Speech**: ElevenLabs via Worker `/tts`
-- **Overlay**: a small orb beside the mouse that grows while listening or answering, becomes a ring when pointing, and shows the answer in a bubble. It never takes clicks or focus
+- **Overlay**: a small orb beside the mouse that grows while listening or answering, becomes a ring when pointing, and shows the answer in a bubble. It never takes clicks or focus. Its windows are only as large as the orb and bubble, and `FrameClock` moves them once per displayed frame: do not go back to screen-sized windows or a `DispatcherTimer`, which made it stutter
 - **Look**: `Themes/Light.xaml` and `Themes/Dark.xaml` hold the same colour keys (keep text contrast at 4.5:1 or better), `Themes/Controls.xaml` the control styles. Views use `DynamicResource` for colours so `ThemeService` can switch them while running. The three screens are in `Views/`
 - **Notes**: models write notes in the small markup described by `NoteMarkup.WritingGuide`; `NoteMarkup` parses it and `NoteDocumentBuilder` typesets it. Change the three together. `NotesStore` saves notes to `%LOCALAPPDATA%\Clicky\notes.json`
 - **Automation**: Windows UI Automation, calibrated visible-target clicks, browser/page executors, workflow library

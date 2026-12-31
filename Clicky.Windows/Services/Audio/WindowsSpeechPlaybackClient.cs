@@ -16,6 +16,8 @@ public sealed class WindowsSpeechPlaybackClient : ISpeechPlaybackClient
     public WindowsSpeechPlaybackClient(LocalRuntimeOptions initializedLocalRuntimeOptions)
     {
         localRuntimeOptions = initializedLocalRuntimeOptions;
+        // Windows voices take a speed from -10 to 10, where 0 is normal.
+        speechSynthesizer.Rate = Math.Clamp((int)Math.Round((localRuntimeOptions.VoiceSpeed - 1) * 10), -10, 10);
 
         if (!string.IsNullOrWhiteSpace(localRuntimeOptions.LocalTtsVoiceName))
         {

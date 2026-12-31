@@ -1,8 +1,10 @@
+using System.IO;
 using System.Speech.AudioFormat;
 using System.Speech.Recognition;
 using Clicky.Windows.Contracts;
 using Clicky.Windows.Infrastructure;
 using Clicky.Windows.Services.Audio;
+using NAudio.Wave;
 
 namespace Clicky.Windows.Services.Speech;
 
@@ -21,14 +23,27 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
         "stop clicky"
     ];
 
-    // In a recorded lecture, words that sounded like "clicky" kept at most 0.23 of their loudness
-    // after the speakers were removed. A person talking over it kept 0.30 to 1.
-    private const double MinimumRoomSoundShare = 0.3;
+    // The recognizer only knows the phrases above, so it hears "clicky" in songs, and a real "clicky"
+    // over music often comes back as "stop clicky", or with a low score. It is therefore only used to
+    // notice that something may have been said, and Whisper decides.
+    private const float WorthCheckingConfidence = 0.3f;
+    // Taken at its word only while the computer is silent. "Creepy" and "silky" also score above 0.9,
+    // so during music every call is checked, which takes about a third of a second.
+    private const float ClearConfidence = 0.9f;
+    private const double ClearRoomSoundShare = 0.98;
+    // Used when Whisper is missing or too slow to check. False alarms have reached 0.89.
+    private const float UncheckedConfidence = 0.9f;
+    private static readonly TimeSpan SilenceAroundWakeWord = TimeSpan.FromSeconds(0.5);
+
+    // Below this, nearly all of the sound came from the computer's own speakers.
+    private const double MinimumRoomSoundShare = 0.15;
 
     private SpeechRecognitionEngine? recognitionEngine;
     private EchoCancelledMicrophoneStream? microphoneStream;
     private bool isRunning;
     private bool isPaused;
+    private readonly SemaphoreSlim checkLock = new(1, 1);
+    private readonly WakeWordVerifier verifier;
 
     public event EventHandler? WakeWordDetected;
     public event EventHandler? StopPhraseDetected;
@@ -36,8 +51,9 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
     public bool IsSupported { get; private set; } = true;
     public bool IsAssistantSpeaking { get; set; }
 
-    public WindowsSpeechWakeWordService(string wakeWord)
+    public WindowsSpeechWakeWordService(string wakeWord, WakeWordVerifier wakeWordVerifier)
     {
+        verifier = wakeWordVerifier;
         this.wakeWord = string.IsNullOrWhiteSpace(wakeWord) ? "clicky" : wakeWord.Trim().ToLowerInvariant();
     }
 
@@ -217,52 +233,130 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
         return new SpeechRecognitionEngine();
     }
 
-    private void HandleSpeechRecognized(object? sender, SpeechRecognizedEventArgs e)
+    private async void HandleSpeechRecognized(object? sender, SpeechRecognizedEventArgs e)
     {
         if (e.Result is null || isPaused)
         {
             return;
         }
 
-        // Saying "clicky" clearly scores above 0.9. Lower scores are mostly videos and music.
-        if (e.Result.Confidence < 0.6f)
+        RecognitionResult result = e.Result;
+        string heard = result.Text.Trim().ToLowerInvariant();
+        bool mayBeWakeWord = heard.Contains(wakeWord);
+        if (result.Confidence < (mayBeWakeWord ? WorthCheckingConfidence : 0.6f))
         {
             return;
         }
 
-        string heard = e.Result.Text.Trim().ToLowerInvariant();
-        double roomSoundShare = e.Result.Audio is { } audio && microphoneStream is not null
+        double roomSoundShare = result.Audio is { } audio && microphoneStream is not null
             ? microphoneStream.GetRoomSoundShare(audio.AudioPosition, audio.Duration)
             : 1;
-        ClickyWindowsLogger.Log($"WindowsSpeechWakeWordService: heard '{heard}' (confidence {e.Result.Confidence:0.00}, {roomSoundShare:0.00} from the room).");
+        ClickyWindowsLogger.Log($"WindowsSpeechWakeWordService: heard '{heard}' (confidence {result.Confidence:0.00}, {roomSoundShare:0.00} from the room).");
         if (roomSoundShare < MinimumRoomSoundShare)
         {
             ClickyWindowsLogger.Log("WindowsSpeechWakeWordService: ignored, it came from the computer's own speakers.");
             return;
         }
 
-        if (stopPhrases.Any(stopPhrase => heard.Contains(stopPhrase)))
+        if (!mayBeWakeWord)
         {
-            // Clicky's own voice through the speakers has scored 0.86 for "cancel that" and 0.84 for
-            // "stop clicky", which cut its answers off. No threshold separates that from the user,
-            // so while it talks the keyboard shortcut is the way to interrupt. Song vocals have
-            // reached 0.78, and a clear "clicky stop" scores around 0.9.
-            // A lecture has reached 0.88 with 0.38 of the sound left.
-            bool isClearEnough = !IsAssistantSpeaking && e.Result.Confidence >= 0.85f && roomSoundShare >= 0.5;
-            if (!isClearEnough)
-            {
-                ClickyWindowsLogger.Log("WindowsSpeechWakeWordService: ignored an unclear stop phrase.");
-                return;
-            }
-
-            StopPhraseDetected?.Invoke(this, EventArgs.Empty);
+            HandleUncheckedStopPhrase(result.Confidence, roomSoundShare);
             return;
         }
 
-        if (heard.Contains(wakeWord))
+        try
         {
-            WakeWordDetected?.Invoke(this, EventArgs.Empty);
+            await checkLock.WaitAsync();
+            try
+            {
+                HeardPhrase phrase = await IdentifyAsync(result, roomSoundShare);
+                // Something else may have started listening during the check.
+                if (!isRunning || isPaused)
+                {
+                    return;
+                }
+
+                if (phrase == HeardPhrase.WakeWord)
+                {
+                    WakeWordDetected?.Invoke(this, EventArgs.Empty);
+                }
+                else if (phrase == HeardPhrase.Stop)
+                {
+                    StopPhraseDetected?.Invoke(this, EventArgs.Empty);
+                }
+            }
+            finally
+            {
+                checkLock.Release();
+            }
         }
+        catch (Exception exception)
+        {
+            ClickyWindowsLogger.LogException("WindowsSpeechWakeWordService.HandleSpeechRecognized", exception);
+        }
+    }
+
+    // "Stop listening" and "cancel that".
+    private void HandleUncheckedStopPhrase(float confidence, double roomSoundShare)
+    {
+        // Clicky's own voice through the speakers has scored 0.86 for "cancel that", which cut its
+        // answers off. No threshold separates that from the user, so while it talks the keyboard
+        // shortcut is the way to interrupt. Song vocals have reached 0.78, and a lecture 0.88 with
+        // 0.38 of the sound left.
+        bool isClearEnough = !IsAssistantSpeaking && confidence >= 0.85f && roomSoundShare >= 0.5;
+        if (!isClearEnough)
+        {
+            ClickyWindowsLogger.Log("WindowsSpeechWakeWordService: ignored an unclear stop phrase.");
+            return;
+        }
+
+        StopPhraseDetected?.Invoke(this, EventArgs.Empty);
+    }
+
+    private enum HeardPhrase
+    {
+        Other,
+        WakeWord,
+        Stop
+    }
+
+    private async Task<HeardPhrase> IdentifyAsync(RecognitionResult result, double roomSoundShare)
+    {
+        bool isWakeWordAlone = result.Text.Trim().Equals(wakeWord, StringComparison.OrdinalIgnoreCase);
+        if (isWakeWordAlone && result.Confidence >= ClearConfidence && roomSoundShare >= ClearRoomSoundShare)
+        {
+            return HeardPhrase.WakeWord;
+        }
+
+        string? transcript = verifier.IsAvailable && result.Audio is not null
+            ? await verifier.TranscribeAsync(ToWaveFile(result.Audio))
+            : null;
+        HeardPhrase phrase = transcript is null
+            ? isWakeWordAlone && result.Confidence >= UncheckedConfidence ? HeardPhrase.WakeWord : HeardPhrase.Other
+            : !WakeWordVerifier.SoundsLikeWakeWord(transcript, wakeWord) ? HeardPhrase.Other
+            : transcript.Contains("stop", StringComparison.OrdinalIgnoreCase) ? HeardPhrase.Stop
+            : HeardPhrase.WakeWord;
+        string shownTranscript = transcript is { Length: > 60 } ? transcript[..60] : transcript ?? "(no answer)";
+        ClickyWindowsLogger.Log($"WindowsSpeechWakeWordService: checked, Whisper heard '{shownTranscript}', result: {phrase}.");
+        return phrase;
+    }
+
+    // Whisper is unreliable when a word starts or ends right at the edge of the recording.
+    private static byte[] ToWaveFile(RecognizedAudio audio)
+    {
+        using MemoryStream samples = new();
+        audio.WriteToAudioStream(samples);
+        WaveFormat format = new(audio.Format.SamplesPerSecond, audio.Format.BitsPerSample, audio.Format.ChannelCount);
+        byte[] silence = new byte[(int)(format.SampleRate * SilenceAroundWakeWord.TotalSeconds) * format.BlockAlign];
+        using MemoryStream waveFile = new();
+        using (WaveFileWriter writer = new(waveFile, format))
+        {
+            writer.Write(silence, 0, silence.Length);
+            writer.Write(samples.GetBuffer(), 0, (int)samples.Length);
+            writer.Write(silence, 0, silence.Length);
+        }
+
+        return waveFile.ToArray();
     }
 
     private void HandleSpeechRejected(object? sender, SpeechRecognitionRejectedEventArgs e)

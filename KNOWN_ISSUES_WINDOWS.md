@@ -1,12 +1,12 @@
 # Known Issues - Windows
 
-This file tracks the highest-value gaps that still need work in the standalone Windows Clicky system.
+This file tracks the highest-value gaps that still need work in the standalone Windows Tansy system.
 
 ## 1. Windows interaction reliability
 
 **Status:** Open
 
-Clicky is better than the original scaffold, but it still is not reliable enough across all Windows applications.
+Tansy is better than the original scaffold, but it still is not reliable enough across all Windows applications.
 
 Current weak spots:
 
@@ -65,11 +65,11 @@ The app still needs the ability to inspect learning platforms in the browser and
 Example target flow:
 
 - user opens Codecademy and asks to learn Python
-- Clicky finds a suitable course
-- Clicky inspects the material
-- Clicky suggests daily goals
-- Clicky suggests projects
-- Clicky helps schedule the learning plan
+- Tansy finds a suitable course
+- Tansy inspects the material
+- Tansy suggests daily goals
+- Tansy suggests projects
+- Tansy helps schedule the learning plan
 
 ## 6. Broader proper-assistant workflows
 

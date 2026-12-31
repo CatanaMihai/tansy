@@ -1,0 +1,214 @@
+<UserControl x:Class="Tansy.Windows.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel>
+        <!-- Most settings are read when Tansy starts, so saving and restarting go together. -->
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource Separator}" BorderThickness="0,1,0,0" Padding="32,14"
+                Visibility="{Binding HasUnsavedSettings, Converter={StaticResource VisibleWhenTrue}}">
+            <DockPanel MaxWidth="720">
+                <Button DockPanel.Dock="Right" Content="Save and restart" Style="{StaticResource PrimaryButton}" Click="SaveButton_Click" Margin="16,0,0,0"/>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Tansy restarts to use your changes" Style="{StaticResource Headline}"/>
+                    <TextBlock Text="{Binding WorkerSettingsStatusText}" Foreground="{DynamicResource Danger}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                                <Style.Triggers><DataTrigger Binding="{Binding WorkerSettingsStatusText}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <ScrollViewer Focusable="False" Padding="32,0" Margin="0,36,0,0">
+            <StackPanel MaxWidth="720" Margin="0,6,0,32">
+                <TextBlock Text="Settings" Style="{StaticResource LargeTitle}" Margin="2,0,0,-8"/>
+                <TextBlock Text="General" Style="{StaticResource GroupHeader}"/>
+                <Border Style="{StaticResource Card}"><StackPanel>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Appearance">
+                        <Border Background="{DynamicResource ControlFill}" CornerRadius="9" Padding="2"><StackPanel Orientation="Horizontal"><RadioButton x:Name="AppearanceAuto" GroupName="Appearance" Tag="auto" Content="Automatic" Style="{StaticResource Segment}" Click="AppearanceButton_Click"/><RadioButton x:Name="AppearanceLight" GroupName="Appearance" Tag="light" Content="Light" Style="{StaticResource Segment}" Click="AppearanceButton_Click"/><RadioButton x:Name="AppearanceDark" GroupName="Appearance" Tag="dark" Content="Dark" Style="{StaticResource Segment}" Click="AppearanceButton_Click"/></StackPanel></Border>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Start listening when Tansy opens">
+                        <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding StartsListeningOnLaunch}" AutomationProperties.Name="Start listening when Tansy opens"/>
+                    </HeaderedContentControl>
+                </StackPanel></Border>
+                <TextBlock Text="Talking to Tansy" Style="{StaticResource GroupHeader}"/>
+                <Border Style="{StaticResource Card}"><StackPanel>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Wake word" Tag="Say a word instead of holding Ctrl + Alt">
+                        <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding WakeWordEnabled}" AutomationProperties.Name="Use a wake word"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding WakeWordEnabled, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Word to say" Visibility="{Binding WakeWordEnabled, Converter={StaticResource VisibleWhenTrue}}">
+                        <TextBox Width="160" Text="{Binding WakeWord, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Word to say"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Keep listening for follow-ups" Tag="Carry on without repeating the wake word">
+                        <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding ContinuousConversationEnabled}" AutomationProperties.Name="Keep listening for follow-ups"/>
+                    </HeaderedContentControl>
+                </StackPanel></Border>
+                <TextBlock Text="Intelligence" Style="{StaticResource GroupHeader}"/>
+                <Border Style="{StaticResource Card}"><StackPanel>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Answers come from">
+                        <ComboBox Width="240" ItemsSource="{Binding RuntimeModeChoices}" SelectedValue="{Binding RuntimeMode}" SelectedValuePath="Value" DisplayMemberPath="Label" AutomationProperties.Name="Answers come from"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding IsClaudeMode, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Model" Visibility="{Binding IsClaudeMode, Converter={StaticResource VisibleWhenTrue}}">
+                        <ComboBox Width="240" ItemsSource="{Binding ClaudeModelChoices}" SelectedValue="{Binding EditableSubscriptionClaudeModel}" SelectedValuePath="Value" DisplayMemberPath="Label" AutomationProperties.Name="Claude model"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding IsCodexMode, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Model" Visibility="{Binding IsCodexMode, Converter={StaticResource VisibleWhenTrue}}">
+                        <TextBox Width="280" Text="{Binding EditableSubscriptionCodexModel, UpdateSourceTrigger=PropertyChanged}" Tag="Default" AutomationProperties.Name="ChatGPT model"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding IsLocalMode, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Address" Visibility="{Binding IsLocalMode, Converter={StaticResource VisibleWhenTrue}}">
+                        <TextBox Width="280" Text="{Binding EditableOllamaBaseUrl, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Ollama address"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding IsLocalMode, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Model" Visibility="{Binding IsLocalMode, Converter={StaticResource VisibleWhenTrue}}">
+                        <TextBox Width="280" Text="{Binding EditableOllamaModel, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Ollama model"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding IsWorkerMode, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Worker address" Visibility="{Binding IsWorkerMode, Converter={StaticResource VisibleWhenTrue}}">
+                        <TextBox Width="280" Text="{Binding EditableWorkerBaseUrl, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Worker address"/>
+                    </HeaderedContentControl>
+                </StackPanel></Border>
+                <TextBlock Text="Tansy&#8217;s voice" Style="{StaticResource GroupHeader}"/>
+                <Border Style="{StaticResource Card}"><StackPanel>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Voice">
+                        <ComboBox Width="240" ItemsSource="{Binding VoiceChoices}" SelectedValue="{Binding EditableTtsProvider}" SelectedValuePath="Value" DisplayMemberPath="Label" AutomationProperties.Name="Voice"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding UsesKokoroVoice, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Speaker" Visibility="{Binding UsesKokoroVoice, Converter={StaticResource VisibleWhenTrue}}">
+                        <ComboBox Width="240" ItemsSource="{Binding KokoroVoiceChoices}" SelectedValue="{Binding EditableKokoroVoiceName}" SelectedValuePath="Value" DisplayMemberPath="Label" AutomationProperties.Name="Speaker"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding HasVoiceSpeed, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Speaking speed" Visibility="{Binding HasVoiceSpeed, Converter={StaticResource VisibleWhenTrue}}">
+                        <ComboBox Width="240" ItemsSource="{Binding VoiceSpeedChoices}" SelectedValue="{Binding EditableVoiceSpeed}" SelectedValuePath="Value" DisplayMemberPath="Label" AutomationProperties.Name="Speaking speed"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding UsesWindowsVoice, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Windows voice name" Visibility="{Binding UsesWindowsVoice, Converter={StaticResource VisibleWhenTrue}}">
+                        <TextBox Width="280" Text="{Binding EditableLocalTtsVoiceName, UpdateSourceTrigger=PropertyChanged}" Tag="Default" AutomationProperties.Name="Windows voice name"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding UsesPiperVoice, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Voice file" Tag="The .onnx file Piper speaks with" Visibility="{Binding UsesPiperVoice, Converter={StaticResource VisibleWhenTrue}}">
+                        <TextBox Width="280" Text="{Binding EditablePiperModelPath, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Piper voice file"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding UsesPiperVoice, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Speaker number" Tag="Only for voices with several speakers" Visibility="{Binding UsesPiperVoice, Converter={StaticResource VisibleWhenTrue}}">
+                        <TextBox Width="280" Text="{Binding EditablePiperSpeakerId, UpdateSourceTrigger=PropertyChanged}" Tag="Default" AutomationProperties.Name="Piper speaker number"/>
+                    </HeaderedContentControl>
+                </StackPanel></Border>
+                <TextBlock Text="What Tansy remembers" Style="{StaticResource GroupHeader}"/>
+                <Border Style="{StaticResource Card}"><StackPanel>
+                    <ItemsControl ItemsSource="{Binding RememberedFacts}" Margin="16,12" Focusable="False" Visibility="{Binding HasRememberedFacts, Converter={StaticResource VisibleWhenTrue}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,5">
+                                    <Ellipse Width="5" Height="5" Fill="{DynamicResource LabelTertiary}" VerticalAlignment="Top" Margin="2,8,11,0"/>
+                                    <TextBlock Text="{Binding}" Style="{StaticResource Body}"/>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Border Style="{StaticResource RowDivider}" Visibility="{Binding HasRememberedFacts, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <WrapPanel Margin="6,8">
+                        <Button Content="Forget this conversation" Style="{StaticResource PlainButton}" Click="ForgetConversationButton_Click"/>
+                        <Button x:Name="ForgetEverythingButton" Content="Forget everything" Style="{StaticResource DestructiveButton}" Click="ForgetEverythingButton_Click"/>
+                    </WrapPanel>
+                </StackPanel></Border>
+                <TextBlock Text="To add or remove something, just tell Tansy to remember or forget it." Style="{StaticResource GroupFooter}"/>
+                <TextBlock Text="Permissions" Style="{StaticResource GroupHeader}"/>
+                <Border Style="{StaticResource Card}"><StackPanel>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Microphone">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock VerticalAlignment="Center" FontSize="14" Margin="0,0,10,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Body}">
+                                        <Setter Property="Text" Value="Not available"/><Setter Property="Foreground" Value="{DynamicResource Danger}"/>
+                                        <Style.Triggers><DataTrigger Binding="{Binding HasMicrophoneAccess}" Value="True"><Setter Property="Text" Value="Working"/><Setter Property="Foreground" Value="{DynamicResource Success}"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Button Content="Open settings" Style="{StaticResource SecondaryButton}" Click="MicrophoneSettingsButton_Click" AutomationProperties.Name="Open microphone settings"/>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Seeing the screen">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock VerticalAlignment="Center" FontSize="14" Margin="0,0,10,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Body}">
+                                        <Setter Property="Text" Value="Not available"/><Setter Property="Foreground" Value="{DynamicResource Danger}"/>
+                                        <Style.Triggers><DataTrigger Binding="{Binding HasScreenCaptureAccess}" Value="True"><Setter Property="Text" Value="Working"/><Setter Property="Foreground" Value="{DynamicResource Success}"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Button Content="Open settings" Style="{StaticResource SecondaryButton}" Click="DisplaySettingsButton_Click" AutomationProperties.Name="Open display settings"/>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Ctrl + Alt shortcut">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock VerticalAlignment="Center" FontSize="14" Margin="0,0,10,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Body}">
+                                        <Setter Property="Text" Value="Not available"/><Setter Property="Foreground" Value="{DynamicResource Danger}"/>
+                                        <Style.Triggers><DataTrigger Binding="{Binding HasGlobalShortcutAccess}" Value="True"><Setter Property="Text" Value="Working"/><Setter Property="Foreground" Value="{DynamicResource Success}"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Button Content="Check again" Style="{StaticResource SecondaryButton}" Click="RefreshPermissionsButton_Click" AutomationProperties.Name="Check permissions again"/>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                </StackPanel></Border>
+                <Border Style="{StaticResource Card}" Margin="0,26,0,0">
+                    <Expander Header="Advanced"><StackPanel Margin="0,0,0,8">
+                    <Border Style="{StaticResource RowDivider}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Speech recognition program" Tag="whisper-cli.exe">
+                        <TextBox Width="280" Text="{Binding EditableWhisperExecutablePath, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Speech recognition program"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Speech recognition model">
+                        <TextBox Width="280" Text="{Binding EditableWhisperModelPath, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Speech recognition model"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Language you speak" Tag="A two-letter code, such as en">
+                        <TextBox Width="280" Text="{Binding EditableWhisperLanguage, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Language you speak"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Piper program" Tag="piper.exe">
+                        <TextBox Width="280" Text="{Binding EditablePiperExecutablePath, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Piper program"/>
+                    </HeaderedContentControl>
+                    <Border Style="{StaticResource RowDivider}"/>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Kokoro folder" Tag="Where the natural voice is installed">
+                        <TextBox Width="280" Text="{Binding EditableKokoroFolderPath, UpdateSourceTrigger=PropertyChanged}" Tag="" AutomationProperties.Name="Kokoro folder"/>
+                    </HeaderedContentControl>
+                    <TextBlock Text="{Binding SettingsFilePath, StringFormat=Saved in {0}}" Style="{StaticResource Caption}" Margin="16,8,16,4"/>
+                    </StackPanel></Expander>
+                </Border>
+                <Border Style="{StaticResource Card}" Margin="0,10,0,0">
+                    <Expander Header="Activity, for troubleshooting"><StackPanel Margin="0,0,0,8">
+                    <Border Style="{StaticResource RowDivider}" Margin="16,0,16,8"/>
+                    <StackPanel Margin="16,4">
+                        <TextBlock Text="{Binding LatencyStatusSummary, StringFormat=Last request: {0}}" Style="{StaticResource Caption}"/>
+                        <TextBlock Text="{Binding LastVerificationSummary, StringFormat=Result: {0}}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                        <ItemsControl ItemsSource="{Binding ExecutionTraceEntries}" Focusable="False" Margin="0,10,0,0">
+                            <ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" Style="{StaticResource Caption}" Margin="0,0,0,4"/></DataTemplate></ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <ItemsControl ItemsSource="{Binding ActivityLog}" Focusable="False" Margin="0,10,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock DockPanel.Dock="Left" Text="{Binding Timestamp}" Style="{StaticResource Caption}" FontFamily="{StaticResource CodeFont}" Width="68"/>
+                                        <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}" Foreground="{DynamicResource LabelPrimary}"/>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    </StackPanel></Expander>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

@@ -15,12 +15,12 @@ Use this agent when the task is about reducing Anthropic token use, fixing stale
 ## Read First
 
 1. `CLAUDE_CONTEXT.md`
-2. `Clicky.Windows/Services/Assistant/IntentGateService.cs`
-3. `Clicky.Windows/Services/Assistant/ContextWindowPolicyService.cs`
-4. `Clicky.Windows/Services/Assistant/MemoryStore.cs`
-5. `Clicky.Windows/Core/ConversationOrchestrator.cs`
-6. `Clicky.Windows/Models/Assistant/`
-7. `Clicky.Windows/Models/Memory/`
+2. `Tansy.Windows/Services/Assistant/IntentGateService.cs`
+3. `Tansy.Windows/Services/Assistant/ContextWindowPolicyService.cs`
+4. `Tansy.Windows/Services/Assistant/MemoryStore.cs`
+5. `Tansy.Windows/Core/ConversationOrchestrator.cs`
+6. `Tansy.Windows/Models/Assistant/`
+7. `Tansy.Windows/Models/Memory/`
 8. `worker/src/index.ts`
 
 ## Working Rules

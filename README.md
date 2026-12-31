@@ -2,7 +2,7 @@
   <img src="docs/images/icon.png" width="72" alt="">
 </p>
 
-<h1 align="center">Clicky for Windows</h1>
+<h1 align="center">Tansy for Windows</h1>
 
 <p align="center">
   A voice assistant that sees your screen, explains what you are looking at and does things on your PC.<br>
@@ -12,11 +12,11 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-    <img src="docs/images/home-light.png" width="820" alt="A conversation with Clicky about a statistics question">
+    <img src="docs/images/home-light.png" width="820" alt="A conversation with Tansy about a statistics question">
   </picture>
 </p>
 
-Say "Clicky", or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>, and ask:
+Say "Tansy", or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>, and ask:
 
 - "Explain this." It looks at the text you selected, then what your mouse is on, then the window you are using.
 - "Make study notes from this page."
@@ -24,7 +24,7 @@ Say "Clicky", or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>, and ask:
 - "Skip to halfway through the song", "open Edge", "minimise everything".
 - "My statistics exam is on 12 May." It remembers what you tell it.
 
-A small orb follows your mouse and shows when Clicky is listening, thinking or pointing at something.
+A small orb follows your mouse and shows when Tansy is listening, thinking or pointing at something.
 
 ## Notes you can read
 
@@ -67,28 +67,28 @@ You need Windows 10 or 11, a microphone and the [.NET 8 SDK](https://dotnet.micr
 
 **2. Add speech recognition**
 
-Download [whisper.cpp for Windows](https://github.com/ggml-org/whisper.cpp/releases), and `ggml-small.en.bin` and `ggml-base.en.bin` from the [whisper.cpp models](https://huggingface.co/ggerganov/whisper.cpp/tree/main). Keep both models in one folder. The small one writes down what you say, and the base one checks that you really said "Clicky".
+Download [whisper.cpp for Windows](https://github.com/ggml-org/whisper.cpp/releases), and `ggml-small.en.bin` and `ggml-base.en.bin` from the [whisper.cpp models](https://huggingface.co/ggerganov/whisper.cpp/tree/main). Keep both models in one folder. The small one writes down what you say, and the base one checks that you really said "Tansy".
 
-**3. Build and open Clicky**
+**3. Build and open Tansy**
 
 ```powershell
-git clone https://github.com/CatanaMihai/clicky-windows.git
-cd clicky-windows
-dotnet build Clicky.Windows/Clicky.Windows.csproj
-.\Clicky.Windows\bin\Debug\net8.0-windows10.0.17763.0\Clicky.Windows.exe
+git clone https://github.com/CatanaMihai/tansy.git
+cd tansy
+dotnet build Tansy.Windows/Tansy.Windows.csproj
+.\Tansy.Windows\bin\Debug\net8.0-windows10.0.17763.0\Tansy.Windows.exe
 ```
 
 **4. Choose your settings**
 
 - Under Advanced, set the speech recognition program (`whisper-cli.exe`) and model (`ggml-small.en.bin`).
 - Under Intelligence, choose Claude or ChatGPT.
-- Turn on Wake word if you want to say "Clicky". It is off to begin with, and <kbd>Ctrl</kbd> + <kbd>Alt</kbd> always works.
+- Turn on Wake word if you want to say "Tansy". It is off to begin with, and <kbd>Ctrl</kbd> + <kbd>Alt</kbd> always works.
 
-Then choose Save and restart. Closing the window keeps Clicky running by the clock. To quit, right-click its icon there. Add `--background` to a shortcut to start it without a window.
+Then choose Save and restart. Closing the window keeps Tansy running by the clock. To quit, right-click its icon there. Add `--background` to a shortcut to start it without a window.
 
 ### A more natural voice (optional)
 
-Clicky speaks with the Windows voice unless you add another. Kokoro sounds the most natural, and runs on your PC:
+Tansy speaks with the Windows voice unless you add another. Kokoro sounds the most natural, and runs on your PC:
 
 1. Put `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the [kokoro-onnx releases](https://github.com/thewh1teagle/kokoro-onnx/releases) in `C:\tools\kokoro`.
 2. In that folder, run `python -m venv venv`, then `venv\Scripts\python -m pip install kokoro-onnx`.
@@ -98,18 +98,18 @@ Clicky speaks with the Windows voice unless you add another. Kokoro sounds the m
 
 ## What leaves your PC
 
-- **Stays on your PC:** the wake word, speech recognition, the Kokoro, Piper and Windows voices, your notes and what Clicky remembers. The last two are in `%LOCALAPPDATA%\Clicky`.
+- **Stays on your PC:** the wake word, speech recognition, the Kokoro, Piper and Windows voices, your notes and what Tansy remembers. The last two are in `%LOCALAPPDATA%\Tansy`.
 - **Goes to Claude or ChatGPT when you ask something:** your request, relevant memory, a picture of your screen, and text from the window you are using.
-- **Your sign-in:** Clicky starts the official Claude Code or Codex program and never reads its login details.
+- **Your sign-in:** Tansy starts the official Claude Code or Codex program and never reads its login details.
 
 Requests count towards your plan's usual limits. Subscription mode is for personal use on your own PC. Anthropic does not allow products to offer Claude subscription login to other people.
 
 ## Good to know
 
-- Clicky can control your PC, so watch what it does. It asks before actions such as closing unsaved work, but it can still make mistakes.
+- Tansy can control your PC, so watch what it does. It asks before actions such as closing unsaved work, but it can still make mistakes.
 - Clicking inside web pages and some apps is not fully reliable yet. See the [known issues](KNOWN_ISSUES_WINDOWS.md).
 - Speech recognition is set up for English.
-- While Clicky is talking, use <kbd>Ctrl</kbd> + <kbd>Alt</kbd> to interrupt it.
+- While Tansy is talking, use <kbd>Ctrl</kbd> + <kbd>Alt</kbd> to interrupt it.
 - The default Claude model is Opus. Sonnet uses less of your allowance, but made more mistakes when checking maths.
 
 ## Other ways to run it
@@ -131,7 +131,7 @@ Then choose it in Settings with the address `http://localhost:8787`. Calendar an
 
 | Folder | What is in it |
 |---|---|
-| `Clicky.Windows/` | The app (WPF, .NET 8) |
+| `Tansy.Windows/` | The app (WPF, .NET 8) |
 | `worker/` | The optional Cloudflare Worker |
 | `connectors/` | The optional calendar and email connector |
 
@@ -139,6 +139,6 @@ Then choose it in Settings with the address `http://localhost:8787`. Calendar an
 
 ## Credits
 
-Based on [Clicky](https://github.com/farzaa/clicky) for macOS by Farza. This is an independent Windows version, not the official Clicky app.
+Based on [Clicky](https://github.com/farzaa/clicky) for macOS by Farza, under the MIT licence. Tansy is an independent project and is not affiliated with Clicky.
 
 Released under the [MIT License](LICENSE).

@@ -1,5 +1,5 @@
 {
-  "name": "clicky-nylas-local-connector",
+  "name": "tansy-nylas-local-connector",
   "version": "0.1.0",
   "private": true,
   "type": "module",

@@ -1,13 +1,13 @@
-# Clicky Nylas Local Connector
+# Tansy Nylas Local Connector
 
-This is a tiny local wrapper that lets the Clicky Worker read calendar and email data through Nylas.
+This is a tiny local wrapper that lets the Tansy Worker read calendar and email data through Nylas.
 
-It exists because Clicky's Worker expects a simple connector API:
+It exists because Tansy's Worker expects a simple connector API:
 
 - `POST /calendar/read`
 - `POST /email/read`
 
-This wrapper accepts those requests, calls Nylas with your grant IDs, and returns a normalized response back to Clicky.
+This wrapper accepts those requests, calls Nylas with your grant IDs, and returns a normalized response back to Tansy.
 
 ## 1. Create the local env file
 
@@ -26,7 +26,7 @@ PORT=8788
 Recommended setup:
 
 - `NYLAS_CALENDAR_GRANT_ID`: your Microsoft grant if you want Outlook calendar
-- `NYLAS_EMAIL_GRANT_ID`: your Microsoft or Gmail grant, depending on which inbox Clicky should read by default
+- `NYLAS_EMAIL_GRANT_ID`: your Microsoft or Gmail grant, depending on which inbox Tansy should read by default
 
 ## 2. Start the connector
 
@@ -38,7 +38,7 @@ node server.mjs
 You should see:
 
 ```text
-Clicky Nylas connector listening on http://127.0.0.1:8788
+Tansy Nylas connector listening on http://127.0.0.1:8788
 ```
 
 ## 3. Point the Worker at the connector

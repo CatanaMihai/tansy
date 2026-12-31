@@ -16,11 +16,11 @@ Use this agent when building study/learning flows on top of browser content, suc
 
 1. `CLAUDE_CONTEXT.md`
 2. `KNOWN_ISSUES_WINDOWS.md`
-3. `Clicky.Windows/Services/Desktop/Executors/BrowserNavigationExecutor.cs`
-4. `Clicky.Windows/Services/Desktop/DesktopStateService.cs`
-5. `Clicky.Windows/Core/ConversationOrchestrator.cs`
-6. `Clicky.Windows/Models/Desktop/DesktopObservation.cs`
-7. `Clicky.Windows/Services/Assistant/ContextWindowPolicyService.cs`
+3. `Tansy.Windows/Services/Desktop/Executors/BrowserNavigationExecutor.cs`
+4. `Tansy.Windows/Services/Desktop/DesktopStateService.cs`
+5. `Tansy.Windows/Core/ConversationOrchestrator.cs`
+6. `Tansy.Windows/Models/Desktop/DesktopObservation.cs`
+7. `Tansy.Windows/Services/Assistant/ContextWindowPolicyService.cs`
 
 ## Working Rules
 

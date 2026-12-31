@@ -1,0 +1,15 @@
+<overlay:ClickThroughWindow x:Class="Tansy.Windows.Services.Overlay.BubbleWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:overlay="clr-namespace:Tansy.Windows.Services.Overlay"
+        Title="TansyBubble" SizeToContent="WidthAndHeight">
+    <Border Visibility="{Binding BubbleVisibility}"
+            Background="{DynamicResource BubbleBackground}"
+            BorderBrush="{DynamicResource Stroke}"
+            BorderThickness="1"
+            CornerRadius="18"
+            Padding="16,12"
+            MaxWidth="360">
+        <TextBlock Text="{Binding ResponseText}" Style="{StaticResource Body}" FontSize="14.5" LineHeight="21" MaxHeight="252" TextTrimming="CharacterEllipsis"/>
+    </Border>
+</overlay:ClickThroughWindow>

@@ -1,0 +1,16 @@
+<overlay:ClickThroughWindow x:Class="Tansy.Windows.Services.Overlay.OverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:overlay="clr-namespace:Tansy.Windows.Services.Overlay"
+        xmlns:views="clr-namespace:Tansy.Windows.Views"
+        Title="TansyOverlay" Width="48" Height="48">
+    <Grid Visibility="{Binding PointerVisibility}">
+        <views:OrbView State="{Binding VisualState}" Width="{Binding OrbSize}" Height="{Binding OrbSize}"
+                       Visibility="{Binding OrbVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <!-- A ring, so the thing being pointed at stays visible. -->
+        <Grid Visibility="{Binding RingVisibility}">
+            <Ellipse Stroke="White" StrokeThickness="6" Opacity="0.9"/>
+            <Ellipse Stroke="#2F7BFF" StrokeThickness="4" Margin="1"/>
+        </Grid>
+    </Grid>
+</overlay:ClickThroughWindow>

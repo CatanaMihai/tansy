@@ -1,5 +1,5 @@
 /**
- * Clicky Proxy Worker
+ * Tansy Proxy Worker
  *
  * Proxies requests to Anthropic, ElevenLabs, and AssemblyAI so the app never
  * ships with raw API keys.

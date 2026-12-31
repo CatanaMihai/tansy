@@ -1,12 +1,12 @@
-# Clicky Windows - Agent Instructions
+# Tansy Windows - Agent Instructions
 
 ## Overview
 
-This repository contains the standalone Windows Clicky system.
+This repository contains the standalone Windows Tansy system.
 
 It includes:
 
-- `Clicky.Windows/` - the WPF desktop assistant app
+- `Tansy.Windows/` - the WPF desktop assistant app
 - `worker/` - the Cloudflare Worker proxy used for Anthropic, ElevenLabs, and AssemblyAI access
 
 ## Architecture
@@ -21,18 +21,18 @@ It includes:
 - **Text-to-Speech**: ElevenLabs via Worker `/tts`
 - **Overlay**: a small orb beside the mouse that grows while listening or answering, becomes a ring when pointing, and shows the answer in a bubble. It never takes clicks or focus. Its windows are only as large as the orb and bubble, and `FrameClock` moves them once per displayed frame: do not go back to screen-sized windows or a `DispatcherTimer`, which made it stutter
 - **Look**: `Themes/Light.xaml` and `Themes/Dark.xaml` hold the same colour keys (keep text contrast at 4.5:1 or better), `Themes/Controls.xaml` the control styles. Views use `DynamicResource` for colours so `ThemeService` can switch them while running. The three screens are in `Views/`
-- **Notes**: models write notes in the small markup described by `NoteMarkup.WritingGuide`; `NoteMarkup` parses it and `NoteDocumentBuilder` typesets it. Change the three together. `NotesStore` saves notes to `%LOCALAPPDATA%\Clicky\notes.json`
+- **Notes**: models write notes in the small markup described by `NoteMarkup.WritingGuide`; `NoteMarkup` parses it and `NoteDocumentBuilder` typesets it. Change the three together. `NotesStore` saves notes to `%LOCALAPPDATA%\Tansy\notes.json`
 - **Automation**: Windows UI Automation, calibrated visible-target clicks, browser/page executors, workflow library
 - **Memory**: scoped turn/task/preference memory with context-window trimming
 
 ## Key Directories
 
-- `Clicky.Windows/Configuration/` - settings and runtime config
-- `Clicky.Windows/Contracts/` - service contracts
-- `Clicky.Windows/Core/` - main orchestration
-- `Clicky.Windows/Views/` - screens, the note reader, and the orb
-- `Clicky.Windows/Models/` - planning, desktop, assistant, and memory models
-- `Clicky.Windows/Services/` - assistant, chat, automation, overlay, transcription, and execution services
+- `Tansy.Windows/Configuration/` - settings and runtime config
+- `Tansy.Windows/Contracts/` - service contracts
+- `Tansy.Windows/Core/` - main orchestration
+- `Tansy.Windows/Views/` - screens, the note reader, and the orb
+- `Tansy.Windows/Models/` - planning, desktop, assistant, and memory models
+- `Tansy.Windows/Services/` - assistant, chat, automation, overlay, transcription, and execution services
 - `worker/src/` - Worker proxy implementation
 
 ## Build & Run
@@ -40,8 +40,8 @@ It includes:
 ### Windows app
 
 ```powershell
-dotnet build "Clicky.Windows/Clicky.Windows.csproj"
-dotnet run --project "Clicky.Windows/Clicky.Windows.csproj"
+dotnet build "Tansy.Windows/Tansy.Windows.csproj"
+dotnet run --project "Tansy.Windows/Tansy.Windows.csproj"
 ```
 
 ### Worker

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Use this agent when the task is about Clicky failing to interact correctly with Windows apps, browser tabs, page targets, or visible UI surfaces.
+Use this agent when the task is about Tansy failing to interact correctly with Windows apps, browser tabs, page targets, or visible UI surfaces.
 
 ## Focus Areas
 
@@ -17,8 +17,8 @@ Use this agent when the task is about Clicky failing to interact correctly with 
 
 1. `CLAUDE_CONTEXT.md`
 2. `KNOWN_ISSUES_WINDOWS.md`
-3. `Clicky.Windows/Core/ConversationOrchestrator.cs`
-4. `Clicky.Windows/Services/Desktop/DesktopActionExecutor.cs`
+3. `Tansy.Windows/Core/ConversationOrchestrator.cs`
+4. `Tansy.Windows/Services/Desktop/DesktopActionExecutor.cs`
 5. the relevant executor:
    - browser: `Services/Desktop/Executors/BrowserNavigationExecutor.cs`
    - app workflows: `Services/Desktop/Interaction/ApplicationInteractionExecutor.cs`
@@ -40,4 +40,4 @@ Use this agent when the task is about Clicky failing to interact correctly with 
 
 - a concrete fix in the relevant executor/mapping/verification path
 - short note on what was actually wrong
-- build verification with `dotnet build "Clicky.Windows/Clicky.Windows.csproj"`
+- build verification with `dotnet build "Tansy.Windows/Tansy.Windows.csproj"`

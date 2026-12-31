@@ -16,10 +16,10 @@ Use this agent when adding or fixing deterministic app workflows such as Outlook
 
 1. `CLAUDE_CONTEXT.md`
 2. `KNOWN_ISSUES_WINDOWS.md`
-3. `Clicky.Windows/Services/Desktop/Interaction/ApplicationWorkflowLibrary.cs`
-4. `Clicky.Windows/Services/Desktop/Interaction/ApplicationInteractionExecutor.cs`
-5. `Clicky.Windows/Models/Desktop/ApplicationWorkflowStep.cs`
-6. `Clicky.Windows/Services/Chat/ClaudeDesktopPlanningClient.cs`
+3. `Tansy.Windows/Services/Desktop/Interaction/ApplicationWorkflowLibrary.cs`
+4. `Tansy.Windows/Services/Desktop/Interaction/ApplicationInteractionExecutor.cs`
+5. `Tansy.Windows/Models/Desktop/ApplicationWorkflowStep.cs`
+6. `Tansy.Windows/Services/Chat/ClaudeDesktopPlanningClient.cs`
 
 ## Working Rules
 

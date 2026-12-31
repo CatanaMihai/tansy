@@ -83,7 +83,7 @@ const server = http.createServer(async (request, response) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`Clicky Nylas connector listening on http://127.0.0.1:${port}`);
+  console.log(`Tansy Nylas connector listening on http://127.0.0.1:${port}`);
 });
 
 async function handleCalendarRead(transcript) {

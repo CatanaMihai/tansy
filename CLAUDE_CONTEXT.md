@@ -35,6 +35,8 @@ Clicky should behave like a real desktop assistant on Windows:
 
 ### AI + speech
 
+- Default: the user's Claude or ChatGPT subscription through the installed CLI (`Services/Chat/Subscription/`), with local Whisper and Piper
+- Worker mode only:
 - AssemblyAI streaming transcription via Worker
 - Anthropic planning/reasoning via Worker
 - ElevenLabs TTS via Worker
@@ -106,7 +108,6 @@ Clicky should behave like a real desktop assistant on Windows:
   - scroll to bottom
   - continuous scroll
   - adjustable speed
-- typed input mode is not implemented yet
 - learning-note overlays are not implemented yet
 - browser learning flows like Codecademy study planning are not implemented yet
 

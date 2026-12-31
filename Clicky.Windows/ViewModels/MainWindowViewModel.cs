@@ -19,6 +19,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private readonly RuntimeConfiguration runtimeConfiguration;
     private string runtimeMode;
     private string editableWorkerBaseUrl;
+    private string editableSubscriptionClaudeModel;
+    private string editableSubscriptionCodexModel;
     private string editableOllamaBaseUrl;
     private string editableOllamaModel;
     private string editableWhisperExecutablePath;
@@ -46,10 +48,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         get => runtimeMode;
         set { runtimeMode = value; OnPropertyChanged(); OnPropertyChanged(nameof(IsWorkerMode)); OnPropertyChanged(nameof(IsLocalMode)); }
     }
+    public IReadOnlyList<string> AvailableRuntimeModes { get; } = [SubscriptionOptions.ClaudeRuntimeMode, SubscriptionOptions.CodexRuntimeMode, "worker", "local"];
     public bool IsWorkerMode => RuntimeMode == "worker";
     public bool IsLocalMode => RuntimeMode == "local";
 
     public string EditableWorkerBaseUrl { get => editableWorkerBaseUrl; set { editableWorkerBaseUrl = value; OnPropertyChanged(); } }
+    public string EditableSubscriptionClaudeModel { get => editableSubscriptionClaudeModel; set { editableSubscriptionClaudeModel = value; OnPropertyChanged(); } }
+    public string EditableSubscriptionCodexModel { get => editableSubscriptionCodexModel; set { editableSubscriptionCodexModel = value; OnPropertyChanged(); } }
     public string EditableOllamaBaseUrl { get => editableOllamaBaseUrl; set { editableOllamaBaseUrl = value; OnPropertyChanged(); } }
     public string EditableOllamaModel { get => editableOllamaModel; set { editableOllamaModel = value; OnPropertyChanged(); } }
     public string EditableWhisperExecutablePath { get => editableWhisperExecutablePath; set { editableWhisperExecutablePath = value; OnPropertyChanged(); } }
@@ -248,6 +253,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
         runtimeMode = initializedRuntimeConfiguration.RuntimeMode;
         editableWorkerBaseUrl = initializedRuntimeConfiguration.WorkerProxyOptions.BaseUrl;
+        editableSubscriptionClaudeModel = initializedRuntimeConfiguration.SubscriptionOptions.ClaudeModel;
+        editableSubscriptionCodexModel = initializedRuntimeConfiguration.SubscriptionOptions.CodexModel;
         editableOllamaBaseUrl = initializedRuntimeConfiguration.LocalRuntimeOptions.OllamaBaseUrl;
         editableOllamaModel = initializedRuntimeConfiguration.LocalRuntimeOptions.OllamaModel;
         editableWhisperExecutablePath = initializedRuntimeConfiguration.LocalRuntimeOptions.WhisperExecutablePath;
@@ -289,9 +296,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         string trimmedWorkerBaseUrl = EditableWorkerBaseUrl.Trim();
         string trimmedRuntimeMode = RuntimeMode.Trim().ToLowerInvariant();
 
-        if (trimmedRuntimeMode is not ("worker" or "local"))
+        if (!AvailableRuntimeModes.Contains(trimmedRuntimeMode))
         {
-            WorkerSettingsStatusText = "Runtime mode must be 'worker' or 'local'.";
+            WorkerSettingsStatusText = "Runtime mode must be 'claude', 'codex', 'worker' or 'local'.";
             return false;
         }
 
@@ -333,6 +340,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         {
             RuntimeMode = trimmedRuntimeMode,
             WorkerBaseUrl = trimmedWorkerBaseUrl,
+            SubscriptionClaudeModel = EditableSubscriptionClaudeModel.Trim(),
+            SubscriptionCodexModel = EditableSubscriptionCodexModel.Trim(),
             OllamaBaseUrl = EditableOllamaBaseUrl.Trim(),
             OllamaModel = EditableOllamaModel.Trim(),
             WhisperExecutablePath = EditableWhisperExecutablePath.Trim(),

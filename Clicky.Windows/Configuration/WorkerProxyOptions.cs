@@ -48,10 +48,24 @@ public sealed class WorkerProxyOptions
             };
         }
 
+        string lifeTrackerBaseUrl =
+            Environment.GetEnvironmentVariable("LIFE_TRACKER_API_URL")?.Trim()
+            ?? windowsAppSettings.LifeTrackerApiUrl;
+        LifeTrackerOptions lifeTrackerOptions = new()
+        {
+            BaseUrl = string.IsNullOrWhiteSpace(lifeTrackerBaseUrl) ? LifeTrackerOptions.DefaultBaseUrl : lifeTrackerBaseUrl
+        };
+
         return new RuntimeConfiguration
         {
-            RuntimeMode = string.IsNullOrWhiteSpace(windowsAppSettings.RuntimeMode) ? "worker" : windowsAppSettings.RuntimeMode.Trim().ToLowerInvariant(),
+            RuntimeMode = string.IsNullOrWhiteSpace(windowsAppSettings.RuntimeMode) ? SubscriptionOptions.ClaudeRuntimeMode : windowsAppSettings.RuntimeMode.Trim().ToLowerInvariant(),
             WorkerProxyOptions = workerProxyOptions,
+            LifeTrackerOptions = lifeTrackerOptions,
+            SubscriptionOptions = new SubscriptionOptions
+            {
+                ClaudeModel = windowsAppSettings.SubscriptionClaudeModel,
+                CodexModel = windowsAppSettings.SubscriptionCodexModel
+            },
             LocalRuntimeOptions = new LocalRuntimeOptions
             {
                 OllamaBaseUrl = windowsAppSettings.OllamaBaseUrl,

@@ -13,6 +13,8 @@ It includes:
 
 - **Desktop App**: WPF / .NET 8 Windows application
 - **Pattern**: MVVM-style state flow with a central `ConversationOrchestrator`
+- **Runtime Modes**: `claude` and `codex` (the user's own subscription, via the installed CLI), `worker` (API keys behind the Worker), `local` (Ollama)
+- **Subscription Modes**: `Services/Chat/Subscription/` launches the unmodified `claude -p` or `codex exec` with all tools disabled and API-key variables removed. Never read, copy, or forward the CLI login tokens. `ClaudeCodeCliRunner` keeps one process started ahead of time to cut reply latency
 - **Speech-to-Text**: AssemblyAI streaming via Worker, plus local fallback providers
 - **Planning/Reasoning**: Anthropic via Worker `/plan` and `/chat`
 - **Text-to-Speech**: ElevenLabs via Worker `/tts`
@@ -72,7 +74,6 @@ ELEVENLABS_API_KEY=...
 - browser scrolling and visible-target clicking still need deeper hardening
 - Outlook workflows still need more live reliability work across variants
 - VS Code visible target selection can still miss in some layouts
-- typed assistant mode is not implemented yet
 - movable written learning overlays are not implemented yet
 - browser-learning flows like Codecademy study planning are not implemented yet
 

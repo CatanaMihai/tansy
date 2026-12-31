@@ -16,6 +16,13 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
     private WaveFileWriter? waveFileWriter;
     private string? activeWaveFilePath;
 
+    // Loudness is on the 16-bit sample scale: quiet rooms peak below 100, speech above 1000.
+    private const int MinimumSpeechPeakAmplitude = 500;
+    private const int SpeechToBackgroundNoiseRatio = 3;
+    private int quietestPeakAmplitude = int.MaxValue;
+    private int consecutiveSpeechBufferCount;
+    private int totalSpeechBufferCount;
+
     public event EventHandler<string>? PartialTranscriptUpdated;
 
     public LocalWhisperCliTranscriptionProvider(LocalRuntimeOptions initializedLocalRuntimeOptions)
@@ -47,6 +54,9 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
             NumberOfBuffers = 3
         };
 
+        quietestPeakAmplitude = int.MaxValue;
+        consecutiveSpeechBufferCount = 0;
+        totalSpeechBufferCount = 0;
         waveFileWriter = new WaveFileWriter(tempWaveFilePath, microphoneCapture.WaveFormat);
 
         microphoneCapture.DataAvailable += HandleMicrophoneDataAvailable;
@@ -141,11 +151,40 @@ public sealed class LocalWhisperCliTranscriptionProvider : ITranscriptionProvide
         {
             waveFileWriter?.Write(e.Buffer, 0, e.BytesRecorded);
             waveFileWriter?.Flush();
+            ReportSpeechActivity(e.Buffer, e.BytesRecorded);
         }
         catch (Exception exception)
         {
             ClickyWindowsLogger.LogException("LocalWhisperCliTranscriptionProvider.HandleMicrophoneDataAvailable", exception);
             throw;
+        }
+    }
+
+    // Whisper only transcribes after recording stops, but hands-free mode decides that the user
+    // has finished by watching for transcript updates to pause. Reporting a changing status
+    // while speech is audible gives it that signal.
+    private void ReportSpeechActivity(byte[] audioBuffer, int recordedByteCount)
+    {
+        int peakAmplitude = 0;
+        for (int byteIndex = 0; byteIndex + 1 < recordedByteCount; byteIndex += 2)
+        {
+            peakAmplitude = Math.Max(peakAmplitude, Math.Abs((int)BitConverter.ToInt16(audioBuffer, byteIndex)));
+        }
+
+        quietestPeakAmplitude = Math.Min(quietestPeakAmplitude, peakAmplitude);
+        int speechThreshold = Math.Max(MinimumSpeechPeakAmplitude, quietestPeakAmplitude * SpeechToBackgroundNoiseRatio);
+        if (peakAmplitude < speechThreshold)
+        {
+            consecutiveSpeechBufferCount = 0;
+            return;
+        }
+
+        // Two loud buffers in a row, so a single click or key press does not count as speech.
+        consecutiveSpeechBufferCount += 1;
+        if (consecutiveSpeechBufferCount >= 2)
+        {
+            totalSpeechBufferCount += 1;
+            PartialTranscriptUpdated?.Invoke(this, $"Hearing you... ({totalSpeechBufferCount / 10.0:0.0}s)");
         }
     }
 

@@ -161,6 +161,10 @@
                                     Style="{StaticResource PrimaryButton}"
                                     Click="StartListeningButton_Click"
                                     Margin="0,0,8,0"/>
+                            <Button Content="Restart Clicky"
+                                    Style="{StaticResource GhostButton}"
+                                    Click="RestartClickyButton_Click"
+                                    Margin="0,0,8,0"/>
                             <Button Content="Stop"
                                     Style="{StaticResource DangerButton}"
                                     Click="StopButton_Click"/>
@@ -475,8 +479,12 @@
                                 BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,8">
                             <StackPanel>
                                 <TextBlock Text="RUNTIME" Foreground="#9CA3AF" FontSize="10" FontWeight="SemiBold" FontFamily="Segoe UI" Margin="0,0,0,10"/>
-                                <TextBlock Text="Mode (worker / local)" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
-                                <TextBox Text="{Binding RuntimeMode, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Brain (claude / codex use your subscription)" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <ComboBox ItemsSource="{Binding AvailableRuntimeModes}" SelectedItem="{Binding RuntimeMode}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Claude model" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditableSubscriptionClaudeModel, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Codex model (blank = default)" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
+                                <TextBox Text="{Binding EditableSubscriptionCodexModel, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
                                 <TextBlock Text="Worker URL" Foreground="#9CA3AF" FontSize="11" FontFamily="Segoe UI" Margin="0,0,0,4"/>
                                 <TextBlock Text="{Binding WorkerBaseUrl}" Foreground="#6B7280" FontSize="11" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,0,0,4"/>
                                 <TextBox Text="{Binding EditableWorkerBaseUrl, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
@@ -531,7 +539,10 @@
                             <StackPanel>
                                 <TextBlock Text="{Binding SettingsFilePath}" Foreground="#6B7280" FontSize="10" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                 <TextBlock Text="{Binding WorkerSettingsStatusText}" Foreground="{StaticResource AccentBlue}" FontSize="12" FontFamily="Segoe UI" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                <Button Content="Save Settings" Style="{StaticResource GhostButton}" Click="SaveRuntimeSettingsButton_Click" HorizontalAlignment="Left"/>
+                                <WrapPanel>
+                                    <Button Content="Save Settings" Style="{StaticResource GhostButton}" Click="SaveRuntimeSettingsButton_Click" Margin="0,0,8,0"/>
+                                    <Button Content="Restart Clicky" Style="{StaticResource GhostButton}" Click="RestartClickyButton_Click"/>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
 

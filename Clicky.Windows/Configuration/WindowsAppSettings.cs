@@ -2,7 +2,9 @@ namespace Clicky.Windows.Configuration;
 
 public sealed class WindowsAppSettings
 {
-    public string RuntimeMode { get; init; } = "worker";
+    public string RuntimeMode { get; init; } = SubscriptionOptions.ClaudeRuntimeMode;
+    public string SubscriptionClaudeModel { get; init; } = SubscriptionOptions.DefaultClaudeModel;
+    public string SubscriptionCodexModel { get; init; } = "";
     public string WorkerBaseUrl { get; init; } = WorkerProxyOptions.DefaultBaseUrl;
     public string OllamaBaseUrl { get; init; } = "http://127.0.0.1:11434";
     public string OllamaModel { get; init; } = "llava:7b";
@@ -14,6 +16,8 @@ public sealed class WindowsAppSettings
     public string PiperExecutablePath { get; init; } = "";
     public string PiperModelPath { get; init; } = "";
     public int? PiperSpeakerId { get; init; }
+
+    public string LifeTrackerApiUrl { get; init; } = LifeTrackerOptions.DefaultBaseUrl;
 
     // Hybrid interaction (plan §5). Push-to-talk always remains; these are opt-in.
     public bool WakeWordEnabled { get; init; } = false;

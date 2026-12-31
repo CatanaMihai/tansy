@@ -10,15 +10,21 @@ public sealed class IntentGateService : IIntentGateService
     private readonly IMusicPlaybackSkill musicPlaybackSkill;
     private readonly ICalendarReadService calendarReadService;
     private readonly IEmailReadService emailReadService;
+    private readonly ILearningSkill learningSkill;
+    private readonly IPageStudySkill pageStudySkill;
 
     public IntentGateService(
         IMusicPlaybackSkill initializedMusicPlaybackSkill,
         ICalendarReadService initializedCalendarReadService,
-        IEmailReadService initializedEmailReadService)
+        IEmailReadService initializedEmailReadService,
+        ILearningSkill initializedLearningSkill,
+        IPageStudySkill initializedPageStudySkill)
     {
         musicPlaybackSkill = initializedMusicPlaybackSkill;
         calendarReadService = initializedCalendarReadService;
         emailReadService = initializedEmailReadService;
+        learningSkill = initializedLearningSkill;
+        pageStudySkill = initializedPageStudySkill;
     }
 
     public async Task<IntentGateDecision> EvaluateAsync(
@@ -55,6 +61,23 @@ public sealed class IntentGateService : IIntentGateService
         if (emailResult.WasHandled)
         {
             return BuildConnectorDecision("email_read_skill", emailResult);
+        }
+
+        ConnectorReadResult studyResult = await pageStudySkill.HandleAsync(
+            speechUnderstandingResult.NormalizedTranscript,
+            observation,
+            cancellationToken);
+        if (studyResult.WasHandled)
+        {
+            return BuildConnectorDecision("page_study_skill", studyResult);
+        }
+
+        ConnectorReadResult learningResult = await learningSkill.HandleAsync(
+            speechUnderstandingResult.NormalizedTranscript,
+            cancellationToken);
+        if (learningResult.WasHandled)
+        {
+            return BuildConnectorDecision("learning_skill", learningResult);
         }
 
         if (musicPlaybackSkill.TryBuildPlan(

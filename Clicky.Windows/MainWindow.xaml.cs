@@ -1,6 +1,7 @@
 using Clicky.Windows.Core;
 using Clicky.Windows.ViewModels;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using WpfColor = System.Windows.Media.Color;
 using WpfBrush = System.Windows.Media.SolidColorBrush;
@@ -113,6 +114,9 @@ public partial class MainWindow : Window
     private void SaveRuntimeSettingsButton_Click(object sender, RoutedEventArgs e) =>
         mainWindowViewModel?.SaveSettings();
 
+    private void RestartClickyButton_Click(object sender, RoutedEventArgs e) =>
+        RestartClickyOnly();
+
     // ── Memory ──────────────────────────────────────────────────────
 
     private void ClearTaskButton_Click(object sender, RoutedEventArgs e) =>
@@ -167,5 +171,61 @@ public partial class MainWindow : Window
         if (allowCloseToExit) return;
         e.Cancel = true;
         HideToTray();
+    }
+
+    private void RestartClickyOnly()
+    {
+        try
+        {
+            Process currentProcess = Process.GetCurrentProcess();
+            string currentExecutablePath = currentProcess.MainModule?.FileName ?? "";
+
+            if (string.IsNullOrWhiteSpace(currentExecutablePath))
+            {
+                return;
+            }
+
+            ProcessStartInfo restartStartInfo;
+            string currentAssemblyPath = Environment.ProcessPath ?? "";
+
+            if (currentExecutablePath.EndsWith("dotnet.exe", StringComparison.OrdinalIgnoreCase)
+                || currentExecutablePath.EndsWith("dotnet", StringComparison.OrdinalIgnoreCase))
+            {
+                string assemblyPath = currentProcess.MainModule?.FileName ?? currentAssemblyPath;
+                if (string.IsNullOrWhiteSpace(assemblyPath) || assemblyPath.EndsWith("dotnet.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    assemblyPath = System.Reflection.Assembly.GetEntryAssembly()?.Location ?? "";
+                }
+
+                restartStartInfo = new ProcessStartInfo
+                {
+                    FileName = currentExecutablePath,
+                    Arguments = $"\"{assemblyPath}\"",
+                    UseShellExecute = true,
+                    WorkingDirectory = AppContext.BaseDirectory
+                };
+            }
+            else
+            {
+                restartStartInfo = new ProcessStartInfo
+                {
+                    FileName = currentExecutablePath,
+                    UseShellExecute = true,
+                    WorkingDirectory = AppContext.BaseDirectory
+                };
+            }
+
+            Process.Start(restartStartInfo);
+            allowCloseToExit = true;
+            System.Windows.Application.Current.Shutdown();
+        }
+        catch (Exception exception)
+        {
+            System.Windows.MessageBox.Show(
+                $"Clicky could not restart itself.\n\n{exception.Message}",
+                "Restart failed",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 }

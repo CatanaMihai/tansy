@@ -22,7 +22,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) }
     };
 
-    private static readonly string PlannerSystemPrompt = """
+    internal static readonly string PlannerSystemPrompt = """
         you are clicky, a voice-first windows desktop assistant. the user speaks a command and you plan the desktop actions needed to carry it out.
 
         respond with ONLY valid JSON (no markdown, no explanation, no code fences).
@@ -258,7 +258,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         return ParsePlanResponse(rawJson);
     }
 
-    private static AssistantPlanResponse ParsePlanResponse(string rawJson)
+    internal static AssistantPlanResponse ParsePlanResponse(string rawJson)
     {
         string json = SanitizeJson(ExtractJsonObject(rawJson));
 
@@ -484,7 +484,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         return rawText.Length > 300 ? rawText[..300] : rawText;
     }
 
-    private static string ExtractStreamingPreview(string rawText)
+    internal static string ExtractStreamingPreview(string rawText)
     {
         string spokenResponse = ExtractSpokenResponse(rawText);
         return spokenResponse.StartsWith("{", StringComparison.Ordinal) ? "" : spokenResponse;
@@ -784,7 +784,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         return messages;
     }
 
-    private static string BuildObservationText(DesktopObservation observation)
+    internal static string BuildObservationText(DesktopObservation observation)
     {
         StringBuilder stringBuilder = new();
         stringBuilder.AppendLine("=== desktop state ===");
@@ -889,7 +889,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         return stringBuilder.ToString();
     }
 
-    private static string BuildMemoryText(DesktopPlanningRequest request)
+    internal static string BuildMemoryText(DesktopPlanningRequest request)
     {
         StringBuilder stringBuilder = new();
         stringBuilder.AppendLine("=== understanding and memory ===");

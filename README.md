@@ -18,6 +18,21 @@ The standalone repo intentionally leaves out:
 - local Worker secrets (`worker/.dev.vars`)
 - local Wrangler state (`worker/.wrangler/`)
 
+## Use Your Own Claude or ChatGPT Subscription
+
+No API keys and no Worker needed. Clicky launches the official CLI you are already signed in to:
+
+| Brain (in Settings) | Uses | One-time setup |
+|---|---|---|
+| `claude` (default) | Claude Pro/Max | install Claude Code, run `claude`, sign in |
+| `codex` | ChatGPT Plus/Pro | `npm install -g @openai/codex`, then `codex login` |
+| `worker` | paid API keys | see Worker below |
+| `local` | Ollama | run Ollama |
+
+In `claude` and `codex` modes speech recognition is local (whisper.cpp) and the voice is local (Piper, or the Windows voice when the TTS provider is blank). Set the Whisper paths in Settings.
+
+Requests count toward your plan's normal usage limits. This is for personal use on your own machine: Anthropic does not allow third-party products to offer Claude subscription login to other people.
+
 ## Windows App
 
 ### Build
@@ -72,7 +87,7 @@ Example settings file:
 
 ```json
 {
-  "runtimeMode": "cloud",
+  "runtimeMode": "worker",
   "workerBaseUrl": "http://localhost:8787"
 }
 ```

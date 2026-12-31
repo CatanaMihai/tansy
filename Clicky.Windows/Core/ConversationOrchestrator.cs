@@ -457,7 +457,7 @@ public sealed class ConversationOrchestrator
 
             StatusHeadline = "Planning actions...";
             StatusDetail = "Clicky is deciding what to do.";
-            CloudPlannerModeSummary = runtimeCapabilityProfile.RuntimeMode == "worker" ? "fast planner" : "local planner";
+            CloudPlannerModeSummary = runtimeCapabilityProfile.RuntimeMode != "local" ? "fast planner" : "local planner";
             NotifyStateChanged();
 
             DesktopObservation planningObservation = CreatePlanningObservation(observation, contextWindowSnapshot.SelectedScreenCaptures);
@@ -494,6 +494,21 @@ public sealed class ConversationOrchestrator
             SetCurrentExecutionTarget(planResponse.Plan);
             AppendExecutionTrace($"planner produced {planResponse.Plan.Actions.Count} action(s)");
             NotifyStateChanged();
+
+            if (ShouldRequireConfirmation(planResponse, speechUnderstandingResult)
+                && !await RequestConfirmationAsync(planResponse, speechUnderstandingResult.Confidence, cancellationToken))
+            {
+                LogActivity("action cancelled by user", false);
+                await FinishTurnAsync(
+                    speechUnderstandingResult,
+                    screenCaptures,
+                    "okay, i won't do that.",
+                    false,
+                    DesktopActionPlan.Empty,
+                    "user cancelled the requested action.",
+                    cancellationToken);
+                return;
+            }
 
             if (planResponse.Plan.Actions.Count > 0)
             {
@@ -536,6 +551,14 @@ public sealed class ConversationOrchestrator
                 return;
             }
 
+            PointInstruction? pointInstruction = planResponse.PointInstruction is null
+                ? null
+                : PointInstructionParser.Parse(planResponse.PointInstruction);
+            if (pointInstruction?.HasCoordinate == true)
+            {
+                await overlayPointerService.PointToAsync(pointInstruction, screenCaptures, cancellationToken);
+            }
+
             await FinishTurnAsync(
                 speechUnderstandingResult,
                 screenCaptures,
@@ -549,7 +572,6 @@ public sealed class ConversationOrchestrator
         {
             VoiceState = CompanionVoiceState.Idle;
             NotifyStateChanged();
-            ReleaseInteractionLockIfHeld();
         }
         catch (Exception exception)
         {
@@ -558,6 +580,12 @@ public sealed class ConversationOrchestrator
             LastTranscript = exception.Message;
             StatusHeadline = "Clicky encountered an error with the typed input.";
             NotifyStateChanged();
+        }
+        finally
+        {
+            // Every outcome must release the lock, or the next typed or spoken request waits forever.
+            PendingConfirmation = null;
+            activeInteractionCancellationTokenSource = null;
             ReleaseInteractionLockIfHeld();
         }
     }
@@ -615,7 +643,7 @@ public sealed class ConversationOrchestrator
             CurrentTargetAppSummary = "None";
             CurrentAppWorkflowSummary = "None";
             CurrentUiTargetSummary = "None";
-            CloudPlannerModeSummary = runtimeCapabilityProfile.RuntimeMode == "worker"
+            CloudPlannerModeSummary = runtimeCapabilityProfile.RuntimeMode != "local"
                 ? "fast planner queued"
                 : "local planner queued";
             LatencyStatusSummary = "hotkey received; starting speech capture.";
@@ -691,6 +719,13 @@ public sealed class ConversationOrchestrator
             AppendExecutionTrace($"transcript locked: {speechUnderstandingResult.NormalizedTranscript}");
             NotifyStateChanged();
 
+            // Whisper has no live text, so "Clicky stop" is first readable here.
+            if (isContinuousConversationRunning && ContainsStopPhrase(finalTranscriptResult.Text))
+            {
+                stopPhraseRequested = true;
+                return;
+            }
+
             if (speechUnderstandingResult.IsLowConfidence)
             {
                 await HandleLowConfidenceTranscriptAsync(speechUnderstandingResult, cancellationToken);
@@ -757,7 +792,7 @@ public sealed class ConversationOrchestrator
             StatusDetail = "Clicky is deciding what to do.";
             CloudPlannerModeSummary = intentGateDecision.ShouldSkipAnthropic
                 ? "local shortcut planner"
-                : runtimeCapabilityProfile.RuntimeMode == "worker"
+                : runtimeCapabilityProfile.RuntimeMode != "local"
                     ? "fast planner"
                     : "local planner";
             LatencyStatusSummary = $"planning after {activeInteractionStopwatch?.ElapsedMilliseconds ?? 0} ms.";
@@ -1203,7 +1238,7 @@ public sealed class ConversationOrchestrator
             },
             _ => { },
             cancellationToken);
-        CloudPlannerModeSummary = runtimeCapabilityProfile.RuntimeMode == "worker"
+        CloudPlannerModeSummary = runtimeCapabilityProfile.RuntimeMode != "local"
             ? "deep reasoner repair"
             : "local repair planner";
         AppendExecutionTrace("requested repair plan");
@@ -2110,7 +2145,8 @@ public sealed class ConversationOrchestrator
             return false;
         }
 
-        string lowered = text.ToLowerInvariant();
+        // Whisper adds punctuation, for example "Clicky, stop."
+        string lowered = new(text.ToLowerInvariant().Where(character => !char.IsPunctuation(character)).ToArray());
         return StopPhrases.Any(stopPhrase => lowered.Contains(stopPhrase));
     }
 

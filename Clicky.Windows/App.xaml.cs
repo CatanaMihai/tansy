@@ -4,6 +4,7 @@ using Clicky.Windows.Core;
 using Clicky.Windows.Services.Audio;
 using Clicky.Windows.Services.Assistant;
 using Clicky.Windows.Services.Chat;
+using Clicky.Windows.Services.Chat.Subscription;
 using Clicky.Windows.Services.Desktop;
 using Clicky.Windows.Services.Desktop.Interaction;
 using Clicky.Windows.Services.Overlay;
@@ -24,6 +25,7 @@ public partial class App : System.Windows.Application
     private MainWindow? mainWindow;
     private TrayIconManager? trayIconManager;
     private WindowsAppSettingsStore? windowsAppSettingsStore;
+    private ISubscriptionCliRunner? subscriptionCliRunner;
 
     public App()
     {
@@ -45,7 +47,7 @@ public partial class App : System.Windows.Application
         WorkerCalendarReadService calendarReadService = new(workerProxyOptions);
         WorkerEmailReadService emailReadService = new(workerProxyOptions);
         WorkerMusicPlaybackSkill musicPlaybackSkill = new();
-        IntentGateService intentGateService = new(musicPlaybackSkill, calendarReadService, emailReadService);
+        LearningSkill learningSkill = new(runtimeConfiguration.LifeTrackerOptions);
 
         IScreenCaptureService screenCaptureService = new WindowsScreenCaptureService();
         IGlobalPushToTalkService globalPushToTalkService = new GlobalPushToTalkService();
@@ -89,6 +91,16 @@ public partial class App : System.Windows.Application
             transcriptionProvider = new LocalWhisperCliTranscriptionProvider(localRuntimeOptions);
             desktopPlanningClient = new LocalOllamaDesktopPlanningClient(localRuntimeOptions);
         }
+        else if (SubscriptionOptions.IsSubscriptionRuntimeMode(runtimeConfiguration.RuntimeMode))
+        {
+            subscriptionCliRunner = runtimeConfiguration.RuntimeMode == SubscriptionOptions.CodexRuntimeMode
+                ? new CodexCliRunner(runtimeConfiguration.SubscriptionOptions)
+                : new ClaudeCodeCliRunner(runtimeConfiguration.SubscriptionOptions);
+            chatClient = new SubscriptionChatClient(subscriptionCliRunner);
+            speechPlaybackClient = CreateSpeechPlaybackClient(runtimeConfiguration.RuntimeMode, localRuntimeOptions, workerProxyOptions);
+            transcriptionProvider = new LocalWhisperCliTranscriptionProvider(localRuntimeOptions);
+            desktopPlanningClient = new SubscriptionDesktopPlanningClient(subscriptionCliRunner);
+        }
         else
         {
             chatClient = new ClaudeChatClient(workerProxyOptions);
@@ -96,6 +108,9 @@ public partial class App : System.Windows.Application
             transcriptionProvider = new AssemblyAIStreamingTranscriptionProvider(workerProxyOptions);
             desktopPlanningClient = new ClaudeDesktopPlanningClient(workerProxyOptions);
         }
+
+        PageStudySkill pageStudySkill = new(chatClient, screenCaptureService, uiAutomationService, noteOverlayService, learningSkill);
+        IntentGateService intentGateService = new(musicPlaybackSkill, calendarReadService, emailReadService, learningSkill, pageStudySkill);
 
         IWakeWordService? wakeWordService = runtimeConfiguration.InteractionOptions.WakeWordEnabled
             ? new WindowsSpeechWakeWordService(runtimeConfiguration.InteractionOptions.WakeWord)
@@ -121,9 +136,13 @@ public partial class App : System.Windows.Application
             wakeWordService,
             runtimeConfiguration.InteractionOptions,
             runtimeConfiguration.RuntimeMode == "local" ? localRuntimeOptions.OllamaBaseUrl : workerProxyOptions.BaseUrl,
-            runtimeConfiguration.RuntimeMode == "local"
-                ? $"Local mode via Ollama model {localRuntimeOptions.OllamaModel}"
-                : workerProxyOptions.SourceDescription,
+            runtimeConfiguration.RuntimeMode switch
+            {
+                "local" => $"Local mode via Ollama model {localRuntimeOptions.OllamaModel}",
+                SubscriptionOptions.ClaudeRuntimeMode => "Your Claude subscription, through Claude Code",
+                SubscriptionOptions.CodexRuntimeMode => "Your ChatGPT subscription, through Codex",
+                _ => workerProxyOptions.SourceDescription
+            },
             noteOverlayService);
 
         MainWindowViewModel mainWindowViewModel = new(
@@ -140,6 +159,12 @@ public partial class App : System.Windows.Application
 
         trayIconManager = new TrayIconManager(mainWindow, conversationOrchestrator);
         trayIconManager.Initialize();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        subscriptionCliRunner?.Dispose();
+        base.OnExit(e);
     }
 
     private void RegisterGlobalExceptionHandlers()
@@ -173,8 +198,9 @@ public partial class App : System.Windows.Application
         LocalRuntimeOptions localRuntimeOptions,
         WorkerProxyOptions workerProxyOptions)
     {
+        // Only Worker mode has a paid ElevenLabs voice to default to.
         string configuredProvider = string.IsNullOrWhiteSpace(localRuntimeOptions.TtsProvider)
-            ? runtimeMode == "local" ? "windows" : "worker"
+            ? runtimeMode == "local" || SubscriptionOptions.IsSubscriptionRuntimeMode(runtimeMode) ? "windows" : "worker"
             : localRuntimeOptions.TtsProvider.Trim().ToLowerInvariant();
 
         return configuredProvider switch

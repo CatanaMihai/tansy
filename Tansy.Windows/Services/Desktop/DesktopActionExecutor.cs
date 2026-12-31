@@ -125,6 +125,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             DesktopActionType.focus_window => windowManagement.FocusApp(action, observation),
             DesktopActionType.move_window_to_display => windowManagement.MoveWindowToDisplay(action, observation),
             DesktopActionType.minimize_window => windowManagement.MinimizeWindow(action, observation),
+            DesktopActionType.minimize_all_windows => windowManagement.MinimizeAllWindows(action),
             DesktopActionType.restore_window => windowManagement.RestoreWindow(action, observation),
             DesktopActionType.maximize_window => windowManagement.MaximizeWindow(action, observation),
             DesktopActionType.close_window => windowManagement.CloseWindow(action, observation),
@@ -135,7 +136,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             DesktopActionType.click_visible_target => await ExecuteVisibleTarget(action, observation, cancellationToken),
             DesktopActionType.scroll_surface => browserNavigation.ScrollSurface(action, observation),
             DesktopActionType.type_text => await textEntry.TypeTextAsync(action, observation, cancellationToken),
-            DesktopActionType.press_keys => ExecutePressKeys(action),
+            DesktopActionType.press_keys => ExecutePressKeys(action, observation),
             DesktopActionType.set_system_volume => systemSettings.SetSystemVolume(action, observation),
             DesktopActionType.media_play_pause => await mediaControl.PlayPauseAsync(action, observation, cancellationToken),
             DesktopActionType.media_next => await mediaControl.NextTrackAsync(action, observation, cancellationToken),
@@ -207,7 +208,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
         };
     }
 
-    private static DesktopExecutionResult ExecutePressKeys(DesktopAction action)
+    private static DesktopExecutionResult ExecutePressKeys(DesktopAction action, DesktopObservation observation)
     {
         if (action.Keys is null || action.Keys.Length == 0)
         {
@@ -221,53 +222,43 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             };
         }
 
-        try
+        // Keys go to whichever window is in front. Shortcuts with the Windows key work anywhere.
+        if (!KeyboardInput.UsesWindowsKey(action.Keys)
+            && FindWindowForKeys(action, observation) is { } window
+            && !WindowActivator.BringToFront(window.Handle))
         {
-            System.Windows.Forms.SendKeys.SendWait(string.Concat(action.Keys.Select(ConvertKeyToSendKeysToken)));
-            TansyWindowsLogger.Log($"DesktopActionExecutor: pressed keys {string.Join(", ", action.Keys)}.");
-            return new DesktopExecutionResult
-            {
-                WasSuccessful = true,
-                SpokenOutcome = "",
-                VerificationSummary = "keyboard shortcut sent."
-            };
+            return FailToPressKeys(action, $"windows didn't let me bring '{window.Title}' to the front, so i pressed nothing.");
         }
-        catch (Exception ex)
-        {
-            TansyWindowsLogger.LogException("DesktopActionExecutor.ExecutePressKeys", ex);
-            return new DesktopExecutionResult
-            {
-                WasSuccessful = false,
-                SpokenOutcome = "i couldn't send the key combination.",
-                FailedActionType = action.ActionType.ToString(),
-                FailureReason = ex.Message,
-                VerificationSummary = "keyboard shortcut failed."
-            };
-        }
-    }
 
-    private static string ConvertKeyToSendKeysToken(string key)
-    {
-        return key.ToLowerInvariant() switch
+        if (!KeyboardInput.TryPress(action.Keys))
         {
-            "ctrl" => "^",
-            "shift" => "+",
-            "alt" => "%",
-            "enter" or "return" => "{ENTER}",
-            "tab" => "{TAB}",
-            "esc" or "escape" => "{ESC}",
-            "pagedown" or "page_down" or "pgdn" => "{PGDN}",
-            "pageup" or "page_up" or "pgup" => "{PGUP}",
-            "space" => " ",
-            "down" => "{DOWN}",
-            "up" => "{UP}",
-            "left" => "{LEFT}",
-            "right" => "{RIGHT}",
-            "home" => "{HOME}",
-            "end" => "{END}",
-            _ => key
+            return FailToPressKeys(action, $"i couldn't press {string.Join(" + ", action.Keys)}.");
+        }
+
+        TansyWindowsLogger.Log($"DesktopActionExecutor: pressed keys {string.Join(", ", action.Keys)}.");
+        return new DesktopExecutionResult
+        {
+            WasSuccessful = true,
+            SpokenOutcome = "",
+            VerificationSummary = "keyboard shortcut sent."
         };
     }
+
+    // After a typed request, Tansy's own window is in front, but the keys are for the one behind it.
+    private static WindowInfo? FindWindowForKeys(DesktopAction action, DesktopObservation observation) =>
+        action.Target is null
+            ? observation.ForegroundWindow?.ProcessId == Environment.ProcessId ? observation.Reading?.Window : null
+            : WindowFinder.Find(action.Target, observation);
+
+    private static DesktopExecutionResult FailToPressKeys(DesktopAction action, string reason) => new()
+    {
+        WasSuccessful = false,
+        SpokenOutcome = reason,
+        FailedActionType = action.ActionType.ToString(),
+        FailureReason = reason,
+        NeedsRepair = true,
+        VerificationSummary = "no keys were pressed."
+    };
 
     private static bool RequiresDelayAfter(DesktopAction action)
     {

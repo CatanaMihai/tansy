@@ -60,7 +60,7 @@ public sealed class LocalOllamaDesktopPlanningClient : IDesktopPlanningClient
         }
 
         allowed actionType values:
-        open_app, focus_window, move_window_to_display, minimize_window, restore_window, maximize_window, close_window, open_url, browser_search, browser_open_youtube_video, switch_browser_tab, click_visible_target, scroll_surface, type_text, press_keys, set_system_volume, media_play_pause, media_next, media_previous, play_media_query, interact_with_app, open_new_document, click_ui_element, set_focused_text, select_app_command, run_app_workflow
+        open_app, focus_window, move_window_to_display, minimize_window, minimize_all_windows, restore_window, maximize_window, close_window, open_url, browser_search, browser_open_youtube_video, switch_browser_tab, click_visible_target, scroll_surface, type_text, press_keys, set_system_volume, media_play_pause, media_next, media_previous, play_media_query, interact_with_app, open_new_document, click_ui_element, set_focused_text, select_app_command, run_app_workflow
 
         deterministic workflow ids:
         word_new_document, notepad_new_document, browser_new_tab, outlook_new_email_draft, outlook_new_calendar_event, vscode_quick_open

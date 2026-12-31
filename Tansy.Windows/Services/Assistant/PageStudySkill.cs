@@ -9,6 +9,7 @@ using Tansy.Windows.Models.Desktop;
 using Tansy.Windows.Services.Overlay;
 using System.Text.RegularExpressions;
 using Tansy.Windows.Services.Notes;
+using Tansy.Windows.Services.Desktop;
 
 namespace Tansy.Windows.Services.Assistant;
 
@@ -29,8 +30,6 @@ public sealed class PageStudySkill : IPageStudySkill
     private readonly NoteOverlayService noteOverlayService;
     private readonly ILearningSkill learningSkill;
 
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     public PageStudySkill(
         IChatClient initializedChatClient,
@@ -105,9 +104,11 @@ public sealed class PageStudySkill : IPageStudySkill
         CancellationToken ct)
     {
         // Scroll to top
-        SetForegroundWindow(window.Handle);
-        await Task.Delay(150, ct);
-        SendKeys.SendWait("^{HOME}");
+        if (WindowActivator.BringToFront(window.Handle))
+        {
+            KeyboardInput.TryPress("ctrl", "home");
+        }
+
         await Task.Delay(400, ct);
 
         List<CompanionScreenCapture> screenshots = [];
@@ -118,7 +119,11 @@ public sealed class PageStudySkill : IPageStudySkill
         for (int pass = 0; pass < MaxScreenshots && !reachedEnd; pass++)
         {
             // Focus the target window and let it render before capturing
-            SetForegroundWindow(window.Handle);
+            if (!WindowActivator.BringToFront(window.Handle))
+            {
+                break;
+            }
+
             await Task.Delay(250, ct);
 
             // The left and right sides together cover an ultrawide window at a readable size.
@@ -160,8 +165,12 @@ public sealed class PageStudySkill : IPageStudySkill
 
             if (!reachedEnd && pass < MaxScreenshots - 1)
             {
-                SetForegroundWindow(window.Handle);
-                SendKeys.SendWait("{PGDN}");
+                if (!WindowActivator.BringToFront(window.Handle))
+                {
+                    break;
+                }
+
+                KeyboardInput.TryPress("pagedown");
                 await Task.Delay(ScrollDelayMs, ct);
             }
         }

@@ -6,6 +6,7 @@ public enum DesktopActionType
     focus_window,
     move_window_to_display,
     minimize_window,
+    minimize_all_windows,
     restore_window,
     maximize_window,
     close_window,

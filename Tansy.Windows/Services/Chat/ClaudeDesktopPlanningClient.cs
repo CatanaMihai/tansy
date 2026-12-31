@@ -19,6 +19,8 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
+        // Claude often puts numbers in quotes.
+        NumberHandling = JsonNumberHandling.AllowReadingFromString,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) }
     };
 
@@ -61,6 +63,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         open_app            - launch or focus an application
         focus_window        - bring a window to front
         minimize_window     - minimize a window
+        minimize_all_windows - minimize every window and show the desktop
         restore_window      - unminimize a window
         maximize_window     - maximize a window
         close_window        - close a window

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -9,6 +10,9 @@ namespace Tansy.Windows.Services.Desktop;
 
 public sealed class WindowInventoryService : IWindowInventoryService
 {
+    private static readonly ConcurrentDictionary<string, string> AppNamesByPath = new(StringComparer.OrdinalIgnoreCase);
+
+    // From front to back.
     public IReadOnlyList<WindowInfo> GetOpenWindows()
     {
         List<WindowInfo> windows = [];
@@ -20,15 +24,11 @@ public sealed class WindowInventoryService : IWindowInventoryService
                 return true;
             }
 
-            int titleLength = GetWindowTextLength(hWnd);
-            if (titleLength == 0)
+            string title = GetTitle(hWnd);
+            if (title.Length == 0 || IsHiddenSystemWindow(hWnd))
             {
                 return true;
             }
-
-            StringBuilder titleBuilder = new(titleLength + 1);
-            GetWindowText(hWnd, titleBuilder, titleBuilder.Capacity);
-            string title = titleBuilder.ToString();
 
             GetWindowThreadProcessId(hWnd, out uint processId);
 
@@ -62,6 +62,7 @@ public sealed class WindowInventoryService : IWindowInventoryService
                 Handle = hWnd,
                 Title = title,
                 ProcessName = processName,
+                AppName = GetAppName(processName, executablePath),
                 ExecutablePath = executablePath,
                 ProcessId = (int)processId,
                 IsMinimized = isMinimized,
@@ -106,6 +107,78 @@ public sealed class WindowInventoryService : IWindowInventoryService
             .Where(w => w.Title.ToLowerInvariant().Contains(normalized))
             .ToList();
     }
+
+    public static string GetTitle(IntPtr window)
+    {
+        StringBuilder title = new(GetWindowTextLength(window) + 1);
+        GetWindowText(window, title, title.Capacity);
+        return title.ToString();
+    }
+
+    // The desktop itself, overlays that Alt+Tab leaves out too, and apps that Windows or the app
+    // keeps ready in the background without showing them.
+    private static bool IsHiddenSystemWindow(IntPtr window)
+    {
+        long style = GetWindowLongPtr(window, ExtendedStyle).ToInt64();
+        if ((style & (ToolWindow | NoActivate)) != 0 && (style & AppWindow) == 0)
+        {
+            return true;
+        }
+
+        // Windows on another virtual desktop are cloaked as well, but by the shell.
+        bool isCloaked = DwmGetWindowAttribute(window, CloakedAttribute, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
+        StringBuilder className = new(64);
+        GetClassName(window, className, className.Capacity);
+        return className.ToString() switch
+        {
+            "Progman" or "WorkerW" => true,
+            "ApplicationFrameWindow" or "Windows.UI.Core.CoreWindow" => isCloaked,
+            _ => isCloaked && cloaked != CloakedByShell
+        };
+    }
+
+    private static string GetAppName(string processName, string executablePath)
+    {
+        // Windows calls it "Windows Explorer", but nobody else does.
+        if (processName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+        {
+            return "File Explorer";
+        }
+
+        // Store apps share this process, so only their title says which app it is.
+        if (executablePath.Length == 0 || processName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
+        {
+            return "";
+        }
+
+        return AppNamesByPath.GetOrAdd(executablePath, path =>
+        {
+            try
+            {
+                return FileVersionInfo.GetVersionInfo(path).FileDescription?.Trim() ?? "";
+            }
+            catch (System.IO.IOException)
+            {
+                return "";
+            }
+        });
+    }
+
+    private const int CloakedAttribute = 14;
+    private const int CloakedByShell = 2;
+    private const int ExtendedStyle = -20;
+    private const long ToolWindow = 0x00000080;
+    private const long AppWindow = 0x00040000;
+    private const long NoActivate = 0x08000000;
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attribute, out int value, int size);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, StringBuilder className, int maxCount);
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 

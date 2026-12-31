@@ -39,6 +39,7 @@ Tansy should behave like a real desktop assistant on Windows:
 - Default: the user's Claude or ChatGPT subscription through the installed CLI (`Services/Chat/Subscription/`), with local Whisper and Kokoro (`Services/Audio/kokoro_speak.py`), backed up by Piper
 - The Windows recognizer only notices that something like "tansy" may have been said. Whisper decides (`Services/Speech/WakeWordVerifier.cs`) before any media is paused: songs often score high as "tansy", and a real call over music often comes back as "stop tansy". Do not filter by the recognizer's phrase or score alone.
 - The wake word listens to the microphone with the speakers' sound subtracted (`Services/Audio/EchoCanceller.cs`, `EchoCancelledMicrophoneStream.cs`). While a request is recorded, playing media is paused and all outputs are muted
+- Windows and keys: find windows with `WindowFinder`, bring them forward with `WindowActivator.BringToFront`, press keys with `KeyboardInput` (all in `Services/Desktop/`). Windows may refuse to bring a window forward, so never send keys unless `BringToFront` or `IsInFront` returned true: a file name once ended up in a chat and was sent. The planner gets a window list with ids and returns one as `windowHandleHint`
 - Subscription modes act in steps: `lookAgain` in a reply makes `ContinueTaskAsync` take a new screenshot and carry on, up to seven looks
 - Subscription modes have their own prompt, reading context (selected text, page text, window close-up) and streamed speech; see `AGENTS.md`
 - Worker mode only:

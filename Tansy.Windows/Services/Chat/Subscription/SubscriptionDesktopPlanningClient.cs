@@ -31,16 +31,18 @@ public sealed class SubscriptionDesktopPlanningClient : IDesktopPlanningClient
 
         Stopwatch planningStopwatch = Stopwatch.StartNew();
         string partialSpokenResponse = "";
+        bool isAnswerOnly = false;
         void HandlePartialReply(string partialReplyText)
         {
             string updatedSpokenResponse = SubscriptionReplyParser.ExtractPartialSpokenResponse(partialReplyText);
             if (updatedSpokenResponse.Length > partialSpokenResponse.Length)
             {
                 partialSpokenResponse = updatedSpokenResponse;
+                isAnswerOnly = SubscriptionReplyParser.IsAnswerOnly(partialReplyText);
                 onNarrationUpdate(new ChatStreamUpdate
                 {
                     FullText = partialSpokenResponse,
-                    CanBeSpokenNow = SubscriptionReplyParser.IsAnswerOnly(partialReplyText)
+                    CanBeSpokenNow = isAnswerOnly
                 });
             }
         }
@@ -61,11 +63,14 @@ public sealed class SubscriptionDesktopPlanningClient : IDesktopPlanningClient
                         : planResponse;
                 }
 
-                if (partialSpokenResponse.Length > 0)
+                if (isAnswerOnly)
                 {
                     // Some of it may already have been said out loud, so asking again would repeat it.
                     break;
                 }
+
+                // The words belong to actions that could not be read, so "Edge is up" would not be true.
+                partialSpokenResponse = "";
             }
 
             return new AssistantPlanResponse

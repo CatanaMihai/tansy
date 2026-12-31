@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using Tansy.Windows.Infrastructure;
 using Tansy.Windows.Models.Desktop;
@@ -18,7 +17,7 @@ public sealed class TextEntryExecutor
             return Fail(action, "no text was provided to type.");
         }
 
-        WindowInfo? targetWindow = FindTargetWindow(action, observation);
+        WindowInfo? targetWindow = WindowFinder.Find(action.Target, observation);
         if (targetWindow is null)
         {
             return new DesktopExecutionResult
@@ -31,8 +30,12 @@ public sealed class TextEntryExecutor
             };
         }
 
-        SetForegroundWindow(targetWindow.Handle);
-        await Task.Delay(200, cancellationToken);
+        if (!WindowActivator.BringToFront(targetWindow.Handle))
+        {
+            return Fail(action, $"windows didn't let me bring '{targetWindow.Title}' to the front, so i typed nothing.");
+        }
+
+        await Task.Delay(100, cancellationToken);
 
         bool typedViaAutomation = TryTypeViaUIAutomation(targetWindow, text);
         if (typedViaAutomation)
@@ -40,7 +43,7 @@ public sealed class TextEntryExecutor
             return Success($"typed the text into {targetWindow.ProcessName.ToLowerInvariant()}.");
         }
 
-        bool typedViaClipboard = await TryTypeViaClipboardAsync(text, cancellationToken);
+        bool typedViaClipboard = await TryTypeViaClipboardAsync(targetWindow, text, cancellationToken);
         if (typedViaClipboard)
         {
             return Success($"pasted the text into {targetWindow.ProcessName.ToLowerInvariant()}.");
@@ -124,7 +127,7 @@ public sealed class TextEntryExecutor
         }
     }
 
-    private static async Task<bool> TryTypeViaClipboardAsync(string text, CancellationToken cancellationToken)
+    private static async Task<bool> TryTypeViaClipboardAsync(WindowInfo targetWindow, string text, CancellationToken cancellationToken)
     {
         try
         {
@@ -147,10 +150,7 @@ public sealed class TextEntryExecutor
 
             await Task.Delay(100, cancellationToken);
 
-            keybd_event(VkControl, 0, 0, UIntPtr.Zero);
-            keybd_event(VkV, 0, 0, UIntPtr.Zero);
-            keybd_event(VkV, 0, KeyeventfKeyup, UIntPtr.Zero);
-            keybd_event(VkControl, 0, KeyeventfKeyup, UIntPtr.Zero);
+            bool wasPasted = WindowActivator.IsInFront(targetWindow.Handle) && KeyboardInput.TryPress("ctrl", "v");
 
             await Task.Delay(200, cancellationToken);
 
@@ -169,28 +169,14 @@ public sealed class TextEntryExecutor
                 });
             }
 
-            TansyWindowsLogger.Log("TextEntryExecutor: pasted via clipboard.");
-            return true;
+            TansyWindowsLogger.Log($"TextEntryExecutor: pasted via clipboard = {wasPasted}.");
+            return wasPasted;
         }
         catch (Exception ex)
         {
             TansyWindowsLogger.LogException("TextEntryExecutor.TryTypeViaClipboardAsync", ex);
             return false;
         }
-    }
-
-    private static WindowInfo? FindTargetWindow(DesktopAction action, DesktopObservation observation)
-    {
-        string appName = action.Target?.AppName ?? action.Target?.WindowTitle ?? action.Target?.ProcessName ?? "";
-
-        if (string.IsNullOrWhiteSpace(appName))
-        {
-            return observation.ForegroundWindow;
-        }
-
-        return observation.OpenWindows.FirstOrDefault(w =>
-            w.ProcessName.Contains(appName, StringComparison.OrdinalIgnoreCase)
-            || w.Title.Contains(appName, StringComparison.OrdinalIgnoreCase));
     }
 
     private static DesktopExecutionResult Success(string message) =>
@@ -205,14 +191,4 @@ public sealed class TextEntryExecutor
             FailureReason = message,
             NeedsRepair = false
         };
-
-    private const byte VkControl = 0x11;
-    private const byte VkV = 0x56;
-    private const uint KeyeventfKeyup = 0x0002;
-
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 }

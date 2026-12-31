@@ -4,7 +4,6 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
-using System.Windows.Forms;
 using Tansy.Windows.Contracts;
 using Tansy.Windows.Infrastructure;
 using Tansy.Windows.Models;
@@ -74,61 +73,50 @@ public sealed class BrowserNavigationExecutor
 
     public DesktopExecutionResult SwitchBrowserTab(DesktopAction action, DesktopObservation observation)
     {
-        WindowInfo? browserWindow = ResolveRunningBrowserWindow(GetPreferredBrowser(action, observation, out _), observation);
+        WindowInfo? browserWindow = ResolveBrowserWindow(action, observation);
         if (browserWindow is null)
         {
             return Fail(action, "i couldn't find a browser window to switch tabs in.");
         }
 
-        if (browserWindow.IsMinimized)
+        string tabTitle = action.Target?.WindowTitle ?? action.Target?.ElementName ?? action.Query ?? "";
+        if (!string.IsNullOrWhiteSpace(tabTitle))
         {
-            ShowWindow(browserWindow.Handle, SwRestore);
+            // The window named in the action first, then the browser's other windows.
+            List<WindowInfo> browserWindows = observation.OpenWindows
+                .Where(window => window.ProcessName == browserWindow.ProcessName)
+                .OrderByDescending(window => window.Handle == browserWindow.Handle)
+                .ToList();
+            if (BrowserTabSwitcher.TrySwitch(browserWindows, tabTitle))
+            {
+                return Success($"switched to the {tabTitle} tab.");
+            }
         }
 
-        SetForegroundWindow(browserWindow.Handle);
-        Thread.Sleep(180);
-
-        if (TryClickVisibleCoordinates(action, observation, out int clickX, out int clickY))
+        if (WindowActivator.BringToFront(browserWindow.Handle)
+            && TryClickVisibleCoordinates(action, observation, out int clickX, out int clickY))
         {
             TansyWindowsLogger.Log($"BrowserNavigationExecutor: switching tab via visible click at {clickX},{clickY}.");
             return Success($"clicked the visible browser tab target in {browserWindow.ProcessName.ToLowerInvariant()}.");
         }
 
-        string tabTitle = action.Target?.ElementName
-            ?? action.Target?.WindowTitle
-            ?? action.Query
-            ?? "";
-
-        if (string.IsNullOrWhiteSpace(tabTitle))
-        {
-            return Fail(action, "i need a tab title or visible tab target to switch tabs.");
-        }
-
-        if (TryBrowserTabSearch(browserWindow, tabTitle))
-        {
-            TansyWindowsLogger.Log($"BrowserNavigationExecutor: switched tab via browser tab search for '{tabTitle}'.");
-            return Success($"switched to the {tabTitle} tab.");
-        }
-
-        return Fail(action, $"i couldn't switch to the {tabTitle} tab.");
+        return Fail(action, string.IsNullOrWhiteSpace(tabTitle)
+            ? "i need a tab title or visible tab target to switch tabs."
+            : $"i couldn't switch to the {tabTitle} tab.");
     }
 
     public DesktopExecutionResult ClickVisibleTarget(DesktopAction action, DesktopObservation observation)
     {
-        WindowInfo? browserWindow = ResolveRunningBrowserWindow(GetPreferredBrowser(action, observation, out _), observation)
-            ?? observation.ForegroundWindow;
+        WindowInfo? browserWindow = ResolveBrowserWindow(action, observation) ?? observation.ForegroundWindow;
         if (browserWindow is null)
         {
             return Fail(action, "i couldn't find the visible app surface to click.");
         }
 
-        if (browserWindow.IsMinimized)
+        if (!WindowActivator.BringToFront(browserWindow.Handle))
         {
-            ShowWindow(browserWindow.Handle, SwRestore);
+            return Fail(action, "windows didn't let me bring that window to the front.");
         }
-
-        SetForegroundWindow(browserWindow.Handle);
-        Thread.Sleep(180);
 
         if (TryClickVisibleCoordinates(action, observation, out int clickX, out int clickY))
         {
@@ -144,20 +132,18 @@ public sealed class BrowserNavigationExecutor
 
     public DesktopExecutionResult ScrollSurface(DesktopAction action, DesktopObservation observation)
     {
-        WindowInfo? targetWindow = ResolveRunningBrowserWindow(GetPreferredBrowser(action, observation, out _), observation)
+        WindowInfo? targetWindow = WindowFinder.Find(action.Target, observation)
+            ?? ResolveBrowserWindow(action, observation)
             ?? observation.ForegroundWindow;
         if (targetWindow is null)
         {
             return Fail(action, "i couldn't find the window to scroll.");
         }
 
-        if (targetWindow.IsMinimized)
+        if (!WindowActivator.BringToFront(targetWindow.Handle))
         {
-            ShowWindow(targetWindow.Handle, SwRestore);
+            return Fail(action, "windows didn't let me bring that window to the front.");
         }
-
-        SetForegroundWindow(targetWindow.Handle);
-        Thread.Sleep(120);
 
         string direction = $"{action.Text} {action.Query} {action.AppCommandName}".ToLowerInvariant();
 
@@ -165,28 +151,26 @@ public sealed class BrowserNavigationExecutor
         {
             if (direction.Contains("top", StringComparison.Ordinal) || direction.Contains("beginning", StringComparison.Ordinal))
             {
-                SendKeys.SendWait("^{HOME}");
+                KeyboardInput.TryPress("ctrl", "home");
                 TansyWindowsLogger.Log("BrowserNavigationExecutor: scrolled to top.");
                 return Success("scrolled to the top of the page.");
             }
 
             if (direction.Contains("bottom", StringComparison.Ordinal) || direction.Contains("end", StringComparison.Ordinal))
             {
-                SendKeys.SendWait("^{END}");
+                KeyboardInput.TryPress("ctrl", "end");
                 TansyWindowsLogger.Log("BrowserNavigationExecutor: scrolled to bottom.");
                 return Success("scrolled to the bottom of the page.");
             }
 
-            if (action.Keys is { Length: > 0 })
+            if (action.Keys is { Length: > 0 } && KeyboardInput.TryPress(action.Keys))
             {
-                SendKeys.SendWait(string.Concat(action.Keys.Select(ConvertKeyToSendKeysToken)));
                 TansyWindowsLogger.Log($"BrowserNavigationExecutor: scrolled surface using keys {string.Join(", ", action.Keys)}.");
                 return Success("scrolled the current page.");
             }
 
             bool scrollUp = direction.Contains("up", StringComparison.Ordinal);
-            string scrollKey = scrollUp ? "{PGUP}" : "{PGDN}";
-            SendKeys.SendWait(scrollKey);
+            KeyboardInput.TryPress(scrollUp ? "pageup" : "pagedown");
             TansyWindowsLogger.Log($"BrowserNavigationExecutor: scrolled surface {(scrollUp ? "up" : "down")}.");
             return Success($"scrolled {(scrollUp ? "up" : "down")}.");
         }
@@ -253,6 +237,13 @@ public sealed class BrowserNavigationExecutor
         }
     }
 
+    private static WindowInfo? ResolveBrowserWindow(DesktopAction action, DesktopObservation observation) =>
+        WindowFinder.FindExact(action.Target, observation)
+            ?? (LooksLikeBrowserName(action.Target?.AppName ?? "")
+                ? WindowFinder.FindAll(action.Target!.AppName!, observation.OpenWindows).FirstOrDefault()
+                : null)
+            ?? ResolveRunningBrowserWindow(GetPreferredBrowser(action, observation, out _), observation);
+
     private static WindowInfo? ResolveRunningBrowserWindow(BrowserInfo? preferredBrowser, DesktopObservation observation)
     {
         if (preferredBrowser is not null)
@@ -286,15 +277,12 @@ public sealed class BrowserNavigationExecutor
     {
         try
         {
-            if (targetWindow.IsMinimized)
+            // Every key goes to whichever window is in front, so check again before each one.
+            if (!WindowActivator.BringToFront(targetWindow.Handle) || !KeyboardInput.TryPress("ctrl", "l"))
             {
-                ShowWindow(targetWindow.Handle, SwRestore);
+                return false;
             }
 
-            SetForegroundWindow(targetWindow.Handle);
-            Thread.Sleep(180);
-
-            System.Windows.Forms.SendKeys.SendWait("^l");
             Thread.Sleep(120);
 
             string? previousClipboardText = null;
@@ -308,9 +296,9 @@ public sealed class BrowserNavigationExecutor
                 System.Windows.Clipboard.SetText(url);
             });
 
-            System.Windows.Forms.SendKeys.SendWait("^v");
+            bool wasSent = WindowActivator.IsInFront(targetWindow.Handle) && KeyboardInput.TryPress("ctrl", "v");
             Thread.Sleep(120);
-            System.Windows.Forms.SendKeys.SendWait("{ENTER}");
+            wasSent = wasSent && WindowActivator.IsInFront(targetWindow.Handle) && KeyboardInput.TryPress("enter");
             Thread.Sleep(120);
 
             if (previousClipboardText is not null)
@@ -321,53 +309,11 @@ public sealed class BrowserNavigationExecutor
                 });
             }
 
-            return true;
+            return wasSent;
         }
         catch (Exception exception)
         {
             TansyWindowsLogger.LogException("BrowserNavigationExecutor.TryNavigateExistingBrowserWindow", exception);
-            return false;
-        }
-    }
-
-    private static bool TryBrowserTabSearch(WindowInfo browserWindow, string tabTitle)
-    {
-        try
-        {
-            SetForegroundWindow(browserWindow.Handle);
-            Thread.Sleep(120);
-            SendKeys.SendWait("^+a");
-            Thread.Sleep(180);
-
-            string? previousClipboardText = null;
-            System.Windows.Application.Current.Dispatcher.Invoke(() =>
-            {
-                if (System.Windows.Clipboard.ContainsText())
-                {
-                    previousClipboardText = System.Windows.Clipboard.GetText();
-                }
-
-                System.Windows.Clipboard.SetText(tabTitle);
-            });
-
-            SendKeys.SendWait("^v");
-            Thread.Sleep(140);
-            SendKeys.SendWait("{ENTER}");
-            Thread.Sleep(140);
-
-            if (previousClipboardText is not null)
-            {
-                System.Windows.Application.Current.Dispatcher.Invoke(() =>
-                {
-                    System.Windows.Clipboard.SetText(previousClipboardText);
-                });
-            }
-
-            return true;
-        }
-        catch (Exception exception)
-        {
-            TansyWindowsLogger.LogException("BrowserNavigationExecutor.TryBrowserTabSearch", exception);
             return false;
         }
     }
@@ -440,40 +386,6 @@ public sealed class BrowserNavigationExecutor
         double normalizedPosition = (double)clampedPlannerPixel / (plannerPixelLength - 1);
         int physicalPixel = (int)Math.Round(normalizedPosition * (physicalPixelLength - 1));
         return Math.Clamp(physicalPixel, 0, Math.Max(0, physicalPixelLength - 1));
-    }
-
-    private static string[] ResolveScrollKeys(DesktopAction action)
-    {
-        string loweredText = $"{action.Text} {action.Query} {action.AppCommandName}".ToLowerInvariant();
-        if (loweredText.Contains("up", StringComparison.Ordinal))
-        {
-            return ["pageup"];
-        }
-
-        return ["pagedown"];
-    }
-
-    private static string ConvertKeyToSendKeysToken(string key)
-    {
-        return key.ToLowerInvariant() switch
-        {
-            "ctrl" => "^",
-            "shift" => "+",
-            "alt" => "%",
-            "enter" or "return" => "{ENTER}",
-            "tab" => "{TAB}",
-            "esc" or "escape" => "{ESC}",
-            "pagedown" or "page_down" or "pgdn" => "{PGDN}",
-            "pageup" or "page_up" or "pgup" => "{PGUP}",
-            "space" => " ",
-            "down" => "{DOWN}",
-            "up" => "{UP}",
-            "left" => "{LEFT}",
-            "right" => "{RIGHT}",
-            "home" => "{HOME}",
-            "end" => "{END}",
-            _ => key
-        };
     }
 
     private static BrowserInfo? GetPreferredBrowser(DesktopAction action, DesktopObservation observation, out bool wasExplicitlyNamed)
@@ -606,18 +518,11 @@ public sealed class BrowserNavigationExecutor
         };
 
     [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    [DllImport("user32.dll")]
     private static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
 
     [DllImport("user32.dll")]
     private static extern bool SetCursorPos(int x, int y);
 
-    private const int SwRestore = 9;
     private const uint MouseeventfLeftdown = 0x0002;
     private const uint MouseeventfLeftup = 0x0004;
 }

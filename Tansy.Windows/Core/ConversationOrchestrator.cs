@@ -10,6 +10,7 @@ using Tansy.Windows.Models.Assistant;
 using Tansy.Windows.Models.Desktop;
 using Tansy.Windows.Models.Memory;
 using Tansy.Windows.Services.Overlay;
+using Tansy.Windows.Services.Desktop;
 using NoteOverlay = Tansy.Windows.Services.Overlay.NoteOverlayService;
 
 namespace Tansy.Windows.Core;
@@ -1738,9 +1739,7 @@ public sealed class ConversationOrchestrator
                 case DesktopActionType.open_app:
                 case DesktopActionType.focus_window:
                     if (!string.IsNullOrWhiteSpace(desktopAction.Target?.AppName)
-                        && refreshedObservation.OpenWindows.Any(window =>
-                            window.ProcessName.Contains(desktopAction.Target.AppName, StringComparison.OrdinalIgnoreCase)
-                            || window.Title.Contains(desktopAction.Target.AppName, StringComparison.OrdinalIgnoreCase)))
+                        && WindowFinder.FindAll(desktopAction.Target.AppName, refreshedObservation.OpenWindows).Count > 0)
                     {
                         verificationNotes.Add($"{desktopAction.Target.AppName} is visible on the desktop.");
                     }
@@ -1983,6 +1982,7 @@ public sealed class ConversationOrchestrator
             DesktopActionType.focus_window => true,
             DesktopActionType.move_window_to_display => true,
             DesktopActionType.minimize_window => true,
+            DesktopActionType.minimize_all_windows => true,
             DesktopActionType.restore_window => true,
             DesktopActionType.maximize_window => true,
             DesktopActionType.open_url => true,

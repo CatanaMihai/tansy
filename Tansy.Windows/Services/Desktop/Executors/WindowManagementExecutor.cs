@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Threading;
 using Tansy.Windows.Contracts;
 using Tansy.Windows.Infrastructure;
 using Tansy.Windows.Models;
@@ -36,7 +35,8 @@ public sealed class WindowManagementExecutor
         // If it's already open, just focus it.
         if (installedApp is not null)
         {
-            WindowInfo? existing = FindWindowForApp(installedApp, observation.OpenWindows);
+            WindowInfo? existing = WindowFinder.FindExact(action.Target, observation)
+                ?? FindWindowForApp(installedApp, observation.OpenWindows);
             if (existing is not null)
             {
                 return FocusWindow(existing, action.DisplayNumber, observation);
@@ -45,9 +45,7 @@ public sealed class WindowManagementExecutor
         else
         {
             // Even with no catalog entry, the window might already be open.
-            WindowInfo? openWindow = observation.OpenWindows.FirstOrDefault(w =>
-                w.ProcessName.Contains(appName, StringComparison.OrdinalIgnoreCase)
-                || w.Title.Contains(appName, StringComparison.OrdinalIgnoreCase));
+            WindowInfo? openWindow = WindowFinder.Find(action.Target, observation);
             if (openWindow is not null)
             {
                 return FocusWindow(openWindow, action.DisplayNumber, observation);
@@ -143,263 +141,116 @@ public sealed class WindowManagementExecutor
 
     public DesktopExecutionResult FocusApp(DesktopAction action, DesktopObservation observation)
     {
-        string appName = action.Target?.AppName ?? action.Target?.WindowTitle ?? "";
+        WindowInfo? window = WindowFinder.Find(action.Target, observation);
 
-        WindowInfo? window = observation.OpenWindows
-            .FirstOrDefault(w => w.ProcessName.Contains(appName, StringComparison.OrdinalIgnoreCase)
-                || w.Title.Contains(appName, StringComparison.OrdinalIgnoreCase));
-
-        if (window is null)
+        // A title that no window has belongs to a browser tab in the background.
+        if (action.Target?.WindowTitle is { } title
+            && !string.IsNullOrWhiteSpace(title)
+            && WindowFinder.FindExact(action.Target, observation) is null
+            && (window is null || IsBrowserProcess(window.ProcessName)))
         {
-            return new DesktopExecutionResult
-            {
-                WasSuccessful = false,
-                SpokenOutcome = $"i couldn't find an open window for '{appName}'.",
-                FailedActionType = action.ActionType.ToString(),
-                FailureReason = "no matching window found",
-                NeedsRepair = true
-            };
+            List<WindowInfo> browserWindows = (window is null
+                    ? observation.OpenWindows
+                    : observation.OpenWindows.Where(openWindow => openWindow.ProcessName == window.ProcessName))
+                .Where(openWindow => IsBrowserProcess(openWindow.ProcessName))
+                .ToList();
+            return BrowserTabSwitcher.TrySwitch(browserWindows, title)
+                ? Success($"switched to {title}.")
+                : Fail(action, $"i couldn't find a window or tab called '{title}'.");
         }
 
-        // When a specific tab is requested in a Chromium browser, always use the
-        // tab-search switch — background tabs are not separate windows, so plain
-        // window focus can never reach them. Only skip this when the requested
-        // title is effectively just the browser/app name (a whole-window focus).
-        if (IsBrowserProcess(window.ProcessName)
-            && !string.IsNullOrWhiteSpace(action.Target?.WindowTitle)
-            && !IsJustBrowserName(action.Target!.WindowTitle!))
-        {
-            return FocusBrowserTab(window, action.Target.WindowTitle!, action);
-        }
-
-        return FocusWindow(window, action.DisplayNumber, observation);
+        return window is null
+            ? FailToFind(action)
+            : FocusWindow(window, action.DisplayNumber, observation);
     }
 
     public DesktopExecutionResult MoveWindowToDisplay(DesktopAction action, DesktopObservation observation)
     {
-        int displayNumber = action.DisplayNumber ?? 1;
-        string appName = action.Target?.AppName ?? action.Target?.WindowTitle ?? "";
-
-        WindowInfo? window = observation.OpenWindows
-            .FirstOrDefault(w => w.ProcessName.Contains(appName, StringComparison.OrdinalIgnoreCase)
-                || w.Title.Contains(appName, StringComparison.OrdinalIgnoreCase));
-
-        if (window is null)
-        {
-            return Fail(action, $"i couldn't find an open window for '{appName}'.");
-        }
-
-        return FocusWindow(window, displayNumber, observation);
+        WindowInfo? window = WindowFinder.Find(action.Target, observation);
+        return window is null ? FailToFind(action) : FocusWindow(window, action.DisplayNumber ?? 1, observation);
     }
 
-    public DesktopExecutionResult MinimizeWindow(DesktopAction action, DesktopObservation observation)
+    public DesktopExecutionResult MinimizeWindow(DesktopAction action, DesktopObservation observation) =>
+        ChangeWindow(action, observation, "minimize", window => WindowActivator.Minimize(window.Handle));
+
+    public DesktopExecutionResult RestoreWindow(DesktopAction action, DesktopObservation observation) =>
+        ChangeWindow(action, observation, "restore", window =>
+            WindowActivator.Restore(window.Handle) && WindowActivator.BringToFront(window.Handle));
+
+    public DesktopExecutionResult MaximizeWindow(DesktopAction action, DesktopObservation observation) =>
+        ChangeWindow(action, observation, "maximize", window =>
+            WindowActivator.Maximize(window.Handle) && WindowActivator.BringToFront(window.Handle));
+
+    public DesktopExecutionResult MinimizeAllWindows(DesktopAction action)
     {
-        WindowInfo? window = FindTargetWindow(action, observation);
-        if (window is null)
+        try
         {
-            return Fail(action, "i couldn't find the target window to minimize.");
+            // Asking Windows itself also covers apps that run as administrator.
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application", throwOnError: true)!)!;
+            shell.MinimizeAll();
+            return Success("minimized everything.");
         }
-
-        ShowWindow(window.Handle, SwMinimize);
-        return Success($"minimized {window.Title.ToLowerInvariant()}.");
+        catch (Exception exception)
+        {
+            TansyWindowsLogger.LogException("WindowManagementExecutor.MinimizeAllWindows", exception);
+            return Fail(action, "i couldn't minimize the windows.");
+        }
     }
 
-    public DesktopExecutionResult RestoreWindow(DesktopAction action, DesktopObservation observation)
+    public DesktopExecutionResult CloseWindow(DesktopAction action, DesktopObservation observation) =>
+        ChangeWindow(action, observation, "close", window => PostMessage(window.Handle, WmClose, IntPtr.Zero, IntPtr.Zero));
+
+    private static DesktopExecutionResult ChangeWindow(
+        DesktopAction action,
+        DesktopObservation observation,
+        string change,
+        Func<WindowInfo, bool> tryChange)
     {
-        WindowInfo? window = FindTargetWindow(action, observation);
+        WindowInfo? window = WindowFinder.Find(action.Target, observation);
         if (window is null)
         {
-            return Fail(action, "i couldn't find the target window to restore.");
+            return FailToFind(action);
         }
 
-        ShowWindow(window.Handle, SwRestore);
-        SetForegroundWindow(window.Handle);
-        return Success($"restored {window.Title.ToLowerInvariant()}.");
+        bool hasChanged = tryChange(window);
+        TansyWindowsLogger.Log($"WindowManagementExecutor: {change} '{window.Title}' ({window.ProcessName}) = {hasChanged}.");
+        return hasChanged
+            ? Success($"did {change} {window.Title}.")
+            : Fail(action, $"windows didn't {change} '{window.Title}'.");
     }
 
-    public DesktopExecutionResult MaximizeWindow(DesktopAction action, DesktopObservation observation)
-    {
-        WindowInfo? window = FindTargetWindow(action, observation);
-        if (window is null)
-        {
-            return Fail(action, "i couldn't find the target window to maximize.");
-        }
-
-        ShowWindow(window.Handle, SwMaximize);
-        SetForegroundWindow(window.Handle);
-        return Success($"maximized {window.Title.ToLowerInvariant()}.");
-    }
-
-    public DesktopExecutionResult CloseWindow(DesktopAction action, DesktopObservation observation)
-    {
-        WindowInfo? window = FindTargetWindow(action, observation);
-        if (window is null)
-        {
-            return Fail(action, "i couldn't find the target window to close.");
-        }
-
-        PostMessage(window.Handle, WmClose, IntPtr.Zero, IntPtr.Zero);
-        TansyWindowsLogger.Log($"WindowManagementExecutor: sent WM_CLOSE to {window.Title}.");
-        return Success($"closed {window.Title.ToLowerInvariant()}.");
-    }
-
-    private DesktopExecutionResult FocusWindow(
+    private static DesktopExecutionResult FocusWindow(
         WindowInfo window,
         int? targetDisplayNumber,
         DesktopObservation observation)
     {
-        if (window.IsMinimized)
+        if (targetDisplayNumber is int displayNumber)
         {
-            ShowWindow(window.Handle, SwRestore);
-        }
-
-        if (targetDisplayNumber.HasValue)
-        {
-            MoveWindowToScreen(window, targetDisplayNumber.Value, observation.ScreenCaptures);
-        }
-
-        bool success = SetForegroundWindow(window.Handle);
-        if (success)
-        {
-            string locationPart = targetDisplayNumber.HasValue
-                ? $" on screen {targetDisplayNumber.Value}"
-                : "";
-            return Success($"brought {window.ProcessName.ToLowerInvariant()} to the foreground{locationPart}.");
-        }
-
-        return Fail(null, $"couldn't bring {window.ProcessName.ToLowerInvariant()} to the foreground.");
-    }
-
-    private DesktopExecutionResult FocusBrowserTab(WindowInfo browserWindow, string tabTitle, DesktopAction action)
-    {
-        // Search a distinctive part of the tab title — strip the trailing
-        // " - <Browser>" suffix so Chromium's tab-search matches it.
-        string searchTerm = CleanTabSearchTerm(tabTitle);
-
-        try
-        {
-            if (browserWindow.IsMinimized)
+            if (displayNumber < 1 || displayNumber > observation.ScreenCaptures.Count)
             {
-                ShowWindow(browserWindow.Handle, SwRestore);
+                return Fail(null, $"there is no screen {displayNumber}.");
             }
 
-            SetForegroundWindow(browserWindow.Handle);
-            Thread.Sleep(220);
-
-            string? previousClipboardText = null;
-            System.Windows.Application.Current.Dispatcher.Invoke(() =>
-            {
-                if (System.Windows.Clipboard.ContainsText())
-                {
-                    previousClipboardText = System.Windows.Clipboard.GetText();
-                }
-
-                System.Windows.Clipboard.SetText(searchTerm);
-            });
-
-            // Ctrl+Shift+A opens Chromium's "Search tabs" across ALL open tabs
-            // (including background tabs in other tab groups), then we paste the
-            // term and pick the top match.
-            System.Windows.Forms.SendKeys.SendWait("^+a");
-            Thread.Sleep(260);
-            System.Windows.Forms.SendKeys.SendWait("^a");
-            Thread.Sleep(90);
-            System.Windows.Forms.SendKeys.SendWait("^v");
-            Thread.Sleep(260);
-            System.Windows.Forms.SendKeys.SendWait("{ENTER}");
-
-            if (previousClipboardText is not null)
-            {
-                System.Windows.Application.Current.Dispatcher.Invoke(() =>
-                {
-                    System.Windows.Clipboard.SetText(previousClipboardText);
-                });
-            }
-
-            TansyWindowsLogger.Log($"WindowManagementExecutor: tab-search switch to '{searchTerm}' in {browserWindow.ProcessName}.");
-            return Success($"switched to the {searchTerm.ToLowerInvariant()} tab.");
-        }
-        catch (Exception exception)
-        {
-            TansyWindowsLogger.LogException("WindowManagementExecutor.FocusBrowserTab", exception);
-            return Fail(action, $"i couldn't switch to the {searchTerm.ToLowerInvariant()} tab.");
-        }
-    }
-
-    private static string CleanTabSearchTerm(string tabTitle)
-    {
-        string cleaned = tabTitle.Trim();
-
-        string[] browserSuffixes =
-        [
-            " - Brave", " - Google Chrome", " - Chromium", " - Microsoft​ Edge",
-            " - Microsoft Edge", " - Mozilla Firefox", " - Opera", " - Vivaldi"
-        ];
-
-        foreach (string suffix in browserSuffixes)
-        {
-            if (cleaned.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-            {
-                cleaned = cleaned[..^suffix.Length].Trim();
-            }
+            CompanionScreenCapture screen = observation.ScreenCaptures[displayNumber - 1];
+            WindowActivator.MoveToScreen(window.Handle, new System.Drawing.Rectangle(
+                (int)Math.Round(screen.VirtualLeft),
+                (int)Math.Round(screen.VirtualTop),
+                screen.PixelWidth,
+                screen.PixelHeight));
         }
 
-        // Also drop a trailing " - YouTube" so the search matches the video title,
-        // but keep it if that's all there is.
-        if (cleaned.EndsWith(" - YouTube", StringComparison.OrdinalIgnoreCase) && cleaned.Length > " - YouTube".Length + 2)
-        {
-            cleaned = cleaned[..^" - YouTube".Length].Trim();
-        }
-
-        return string.IsNullOrWhiteSpace(cleaned) ? tabTitle.Trim() : cleaned;
-    }
-
-    private static bool IsJustBrowserName(string windowTitle)
-    {
-        string normalized = windowTitle.Trim().ToLowerInvariant();
-        return normalized is "brave" or "google chrome" or "chrome" or "microsoft edge"
-            or "edge" or "msedge" or "firefox" or "mozilla firefox" or "opera" or "vivaldi" or "browser";
-    }
-
-    private static void MoveWindowToScreen(
-        WindowInfo window,
-        int targetScreenNumber,
-        IReadOnlyList<CompanionScreenCapture> screens)
-    {
-        if (targetScreenNumber < 1 || targetScreenNumber > screens.Count)
-        {
-            return;
-        }
-
-        CompanionScreenCapture targetScreen = screens[targetScreenNumber - 1];
-        int windowWidth = Math.Max(window.Width, 800);
-        int windowHeight = Math.Max(window.Height, 600);
-
-        int targetLeft = (int)Math.Round(targetScreen.VirtualLeft + Math.Max(0, (targetScreen.PixelWidth - windowWidth) / 2.0));
-        int targetTop = (int)Math.Round(targetScreen.VirtualTop + Math.Max(0, (targetScreen.PixelHeight - windowHeight) / 2.0));
-
-        MoveWindow(window.Handle, targetLeft, targetTop, windowWidth, windowHeight, true);
-    }
-
-    private static WindowInfo? FindTargetWindow(DesktopAction action, DesktopObservation observation)
-    {
-        string appName = action.Target?.AppName ?? action.Target?.WindowTitle ?? action.Target?.ProcessName ?? "";
-        if (string.IsNullOrWhiteSpace(appName))
-        {
-            return observation.ForegroundWindow;
-        }
-
-        return observation.OpenWindows.FirstOrDefault(w =>
-            w.ProcessName.Contains(appName, StringComparison.OrdinalIgnoreCase)
-            || w.Title.Contains(appName, StringComparison.OrdinalIgnoreCase));
+        bool isInFront = WindowActivator.BringToFront(window.Handle);
+        TansyWindowsLogger.Log($"WindowManagementExecutor: bring '{window.Title}' ({window.ProcessName}) to the front = {isInFront}.");
+        return isInFront
+            ? Success($"brought {window.Title} to the front.")
+            : Fail(null, $"windows didn't let me bring '{window.Title}' to the front.");
     }
 
     private static WindowInfo? FindWindowForApp(InstalledApp app, IReadOnlyList<WindowInfo> openWindows)
     {
-        string exeBaseName = Path.GetFileNameWithoutExtension(app.ExecutablePath).ToLowerInvariant();
-        return openWindows.FirstOrDefault(w =>
-            w.ProcessName.ToLowerInvariant() == exeBaseName
-            || w.Title.Contains(app.DisplayName, StringComparison.OrdinalIgnoreCase));
+        string executableName = Path.GetFileNameWithoutExtension(app.ExecutablePath);
+        return openWindows.FirstOrDefault(window => window.ProcessName.Equals(executableName, StringComparison.OrdinalIgnoreCase))
+            ?? WindowFinder.FindAll(app.DisplayName, openWindows).FirstOrDefault();
     }
 
     private static bool MatchesAppName(InstalledApp app, string query)
@@ -425,6 +276,9 @@ public sealed class WindowManagementExecutor
             || processName.Contains("firefox", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static DesktopExecutionResult FailToFind(DesktopAction action) =>
+        Fail(action, $"i couldn't find an open window for '{action.Target?.AppName ?? action.Target?.WindowTitle}'.");
+
     private static DesktopExecutionResult Fail(DesktopAction? action, string message) =>
         new()
         {
@@ -435,19 +289,7 @@ public sealed class WindowManagementExecutor
             NeedsRepair = true
         };
 
-    private const int SwMinimize = 6;
-    private const int SwMaximize = 3;
-    private const int SwRestore = 9;
     private const uint WmClose = 0x0010;
-
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    [DllImport("user32.dll")]
-    private static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
 
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);

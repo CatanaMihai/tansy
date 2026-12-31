@@ -77,8 +77,10 @@ internal static class SubscriptionAssistantPrompt
 
         # Actions
         Each action is {"actionType": "...", "target": {"kind": "app", "appName": "..."}} plus the fields listed here:
-        - open_app, focus_window, minimize_window, restore_window, maximize_window, close_window: target.appName
-        - move_window_to_display: target.appName, displayNumber
+        - open_app, focus_window, minimize_window, restore_window, maximize_window, close_window: target.appName, and target.windowHandleHint with the id from the window list. Give the id whenever the window is on the list, above all when an app has several windows. "The other one" is the one that is not in use. A web page that is not on the list may be a tab in the background: use switch_browser_tab.
+        - focus_window is enough to bring up any window, minimized or not. restore_window makes a maximized window smaller again.
+        - minimize_all_windows: shows the desktop
+        - move_window_to_display: target.appName and target.windowHandleHint, displayNumber
         - open_url: url
         - browser_search: query. Opens Google results.
         - browser_open_youtube_video: query. Finds and opens a video.
@@ -86,7 +88,7 @@ internal static class SubscriptionAssistantPrompt
         - click_visible_target: target.appName, target.elementName, and coordinates {"x":0,"y":0,"screen":1} in the full-screen image
         - scroll_surface: text is "up", "down", "top" or "bottom"
         - type_text: target.appName, text. Types at the text cursor.
-        - press_keys: keys, for example ["ctrl","end"]
+        - press_keys: keys, for example ["ctrl","end"] or ["win","e"], and target as for focus_window when they are for one app. For windows and tabs, use the actions above instead.
         - set_system_volume: volumePercent, volumeDelta (such as -10) or mute
         - media_play_pause, media_next, media_previous
         - play_media_query: query, and target.appName for the music app. The only way to start particular music. Never click around a music app instead. For a vague request, choose something specific that suits it.
@@ -107,15 +109,14 @@ internal static class SubscriptionAssistantPrompt
         StringBuilder text = new();
 
         text.AppendLine($"Now: {DateTime.Now:dddd d MMMM yyyy, HH:mm}");
-        AppendIfPresent(text, "Window in use", reading.Window is null ? "" : $"{reading.Window.Title} ({reading.Window.ProcessName})");
+        AppendIfPresent(text, "Window in use", reading.Window is null ? "" : DescribeWindow(reading.Window));
         AppendIfPresent(text, "Page address", reading.PageUrl);
         AppendIfPresent(text, "Mouse is at", reading.MousePosition);
 
-        string otherWindows = string.Join("; ", observation.OpenWindows
+        string otherWindows = string.Join(Environment.NewLine, observation.OpenWindows
             .Where(window => window.ProcessId != Environment.ProcessId && window.Handle != reading.Window?.Handle)
-            .Take(12)
-            .Select(window => window.Title.Length > 70 ? window.Title[..70] : window.Title));
-        AppendIfPresent(text, "Other open windows", otherWindows);
+            .Take(20)
+            .Select(window => $"- {DescribeWindow(window)}"));
 
         string media = string.Join("; ", observation.ActiveMediaSessions.Select(session =>
             $"{session.AppName}: {session.Title}{(string.IsNullOrWhiteSpace(session.Artist) ? "" : $" by {session.Artist}")} ({(session.IsPlaying ? "playing" : "paused")})"));
@@ -130,6 +131,7 @@ internal static class SubscriptionAssistantPrompt
             AppendSection(text, "What you remember about the user", string.Join(Environment.NewLine, request.LongTermMemory.RememberedFacts));
         }
 
+        AppendSection(text, "Other open windows, from front to back", otherWindows);
         AppendSection(text, "Text on the page in use", reading.VisibleText);
         AppendSection(text, "Text under the mouse", reading.TextUnderMouse);
         AppendSection(text, "TEXT THE USER HAS SELECTED", reading.SelectedText);
@@ -144,6 +146,13 @@ internal static class SubscriptionAssistantPrompt
         AppendSection(text, "The user now says", request.RawTranscriptText);
         AppendSection(text, "Steps you have already taken for this request", request.StepsSoFar);
         return text.ToString();
+    }
+
+    private static string DescribeWindow(WindowInfo window)
+    {
+        string title = window.Title.Length > 90 ? window.Title[..90] : window.Title;
+        string appName = string.IsNullOrWhiteSpace(window.AppName) ? window.ProcessName : window.AppName;
+        return $"\"{title}\" ({appName}, id {window.Handle}{(window.IsMinimized ? ", minimized" : "")})";
     }
 
     private static void AppendIfPresent(StringBuilder text, string label, string value)

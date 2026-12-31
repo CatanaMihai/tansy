@@ -38,8 +38,12 @@ public sealed class ApplicationInteractionExecutor : IApplicationInteractionExec
             return Fail(action, "i couldn't find the target application window to interact with.");
         }
 
-        SetForegroundWindow(targetWindow.Handle);
-        await Task.Delay(250, cancellationToken);
+        if (!WindowActivator.BringToFront(targetWindow.Handle))
+        {
+            return Fail(action, $"windows didn't let me bring '{targetWindow.Title}' to the front.");
+        }
+
+        await Task.Delay(150, cancellationToken);
 
         return action.ActionType switch
         {
@@ -675,13 +679,9 @@ public sealed class ApplicationInteractionExecutor : IApplicationInteractionExec
 
     private static WindowInfo? ResolveTargetWindow(DesktopAction action, DesktopObservation observation)
     {
-        if (action.Target?.WindowHandleHint is long windowHandleHint)
+        if (WindowFinder.FindExact(action.Target, observation) is { } exactWindow)
         {
-            WindowInfo? hintedWindow = observation.OpenWindows.FirstOrDefault(windowInfo => windowInfo.Handle == new IntPtr(windowHandleHint));
-            if (hintedWindow is not null)
-            {
-                return hintedWindow;
-            }
+            return exactWindow;
         }
 
         string[] candidateNames =
@@ -693,13 +693,9 @@ public sealed class ApplicationInteractionExecutor : IApplicationInteractionExec
             observation.ForegroundWindow?.ProcessName ?? ""
         ];
 
-        foreach (string candidateName in candidateNames.Where(candidateName => !string.IsNullOrWhiteSpace(candidateName)))
+        foreach (string candidateName in candidateNames)
         {
-            WindowInfo? matchedWindow = observation.OpenWindows.FirstOrDefault(windowInfo =>
-                windowInfo.ProcessName.Contains(candidateName, StringComparison.OrdinalIgnoreCase)
-                || windowInfo.Title.Contains(candidateName, StringComparison.OrdinalIgnoreCase));
-
-            if (matchedWindow is not null)
+            if (WindowFinder.FindAll(candidateName, observation.OpenWindows).FirstOrDefault() is { } matchedWindow)
             {
                 return matchedWindow;
             }
@@ -719,9 +715,6 @@ public sealed class ApplicationInteractionExecutor : IApplicationInteractionExec
             NeedsRepair = true
         };
     }
-
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);

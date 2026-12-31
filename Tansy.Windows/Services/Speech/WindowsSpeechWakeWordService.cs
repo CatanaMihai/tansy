@@ -19,12 +19,9 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
 
     // The recognizer only knows the phrases above, so it hears "tansy" in songs, and a real "tansy"
     // over music often comes back as "stop tansy", or with a low score. It is therefore only used to
-    // notice that something may have been said, and Whisper decides.
+    // notice that something may have been said, and Whisper decides every time: "fancy" and "can see"
+    // have scored above 0.9 for "tansy".
     private const float WorthCheckingConfidence = 0.3f;
-    // Taken at its word only while the computer is silent. "Creepy" and "silky" also score above 0.9,
-    // so during music every call is checked, which takes about a third of a second.
-    private const float ClearConfidence = 0.9f;
-    private const double ClearRoomSoundShare = 0.98;
     // Used when Whisper is missing or too slow to check. False alarms have reached 0.89.
     private const float UncheckedConfidence = 0.9f;
     private static readonly TimeSpan QuietAroundWakeWord = TimeSpan.FromSeconds(0.5);
@@ -265,7 +262,7 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
             await checkLock.WaitAsync();
             try
             {
-                HeardPhrase phrase = await IdentifyAsync(result, roomSoundShare);
+                HeardPhrase phrase = await IdentifyAsync(result);
                 // Something else may have started listening during the check.
                 if (!isRunning || isPaused)
                 {
@@ -316,19 +313,14 @@ public sealed class WindowsSpeechWakeWordService : IWakeWordService, IDisposable
         Stop
     }
 
-    private async Task<HeardPhrase> IdentifyAsync(RecognitionResult result, double roomSoundShare)
+    private async Task<HeardPhrase> IdentifyAsync(RecognitionResult result)
     {
-        bool isWakeWordAlone = result.Text.Trim().Equals(wakeWord, StringComparison.OrdinalIgnoreCase);
-        if (isWakeWordAlone && result.Confidence >= ClearConfidence && roomSoundShare >= ClearRoomSoundShare)
-        {
-            return HeardPhrase.WakeWord;
-        }
-
+        bool mayBeStop = result.Text.Contains("stop", StringComparison.OrdinalIgnoreCase);
         string? transcript = verifier.IsAvailable && result.Audio is not null
             ? await verifier.TranscribeAsync(ToWaveFile(result.Audio), wakeWord)
             : null;
         HeardPhrase phrase = transcript is null
-            ? isWakeWordAlone && result.Confidence >= UncheckedConfidence ? HeardPhrase.WakeWord : HeardPhrase.Other
+            ? !mayBeStop && result.Confidence >= UncheckedConfidence ? HeardPhrase.WakeWord : HeardPhrase.Other
             : !WakeWordVerifier.SoundsLikeWakeWord(transcript, wakeWord) ? HeardPhrase.Other
             : transcript.Contains("stop", StringComparison.OrdinalIgnoreCase) ? HeardPhrase.Stop
             : HeardPhrase.WakeWord;

@@ -14,6 +14,8 @@ public sealed class WakeWordVerifier : IDisposable
     private static readonly TimeSpan LongestCheck = TimeSpan.FromSeconds(3);
     private const double SecondsOfRoomNoiseAround = 0.3;
 
+    private static readonly Regex LooksLikeJarvisPattern = new(@"\bj[aeo]\w*[vs]", RegexOptions.Compiled);
+
     private readonly WhisperTranscriber transcriber;
 
     public WakeWordVerifier(LocalRuntimeOptions options)
@@ -31,14 +33,26 @@ public sealed class WakeWordVerifier : IDisposable
     public void Prepare() => transcriber.Prepare();
 
     // What Whisper hears in the recording, or null when it could not tell.
-    public async Task<string?> TranscribeAsync(short[] samples, string wakeWord)
+    public Task<string?> TranscribeAsync(short[] samples, string wakeWord) =>
+        TranscribeWithPromptAsync(samples, CreatePrompt(wakeWord));
+
+    // Without being told the name, Whisper often writes "Java's" or "Jovis" for a real "Jarvis", so
+    // anything that close counts. Words with no such likeness were never the name.
+    public async Task<bool> HearsNameWithoutHintAsync(short[] samples, string wakeWord)
+    {
+        string? transcript = await TranscribeWithPromptAsync(samples, "");
+        return transcript is not null
+            && (SoundsLikeWakeWord(transcript, wakeWord) || (wakeWord == "jarvis" && LooksLikeJarvisPattern.IsMatch(Simplify(transcript))));
+    }
+
+    private async Task<string?> TranscribeWithPromptAsync(short[] samples, string prompt)
     {
         using CancellationTokenSource timeLimit = new(LongestCheck);
         try
         {
             return await transcriber.TranscribeAsync(
                 WaveAudio.ToWaveFile(samples, SecondsOfRoomNoiseAround),
-                CreatePrompt(wakeWord),
+                prompt,
                 timeLimit.Token);
         }
         catch (Exception exception)

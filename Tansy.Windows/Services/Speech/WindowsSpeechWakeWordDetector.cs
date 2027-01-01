@@ -16,17 +16,19 @@ public sealed class WindowsSpeechWakeWordDetector : WakeWordDetector
     private const float WorthCheckingConfidence = 0.3f;
     // Next to a better detector it only has to add the clearer calls.
     private const float WorthCheckingConfidenceAsBackup = 0.45f;
-    // False alarms have reached 0.89.
+    // Ordinary speech passes this hundreds of times a day, so it only counts when nothing better is installed.
     private const float ConfidenceWithoutCheck = 0.9f;
 
     private readonly float minimumConfidence;
+    private readonly double certainConfidence;
     private SpeechRecognitionEngine? recognitionEngine;
     private RecognizerStream? recognizerStream;
 
-    public WindowsSpeechWakeWordDetector(string wakeWord, IMicrophone microphone, bool isBackup)
+    public WindowsSpeechWakeWordDetector(string wakeWord, IMicrophone microphone, bool isBackup, bool canBeChecked)
         : base(wakeWord, microphone)
     {
         minimumConfidence = isBackup ? WorthCheckingConfidenceAsBackup : WorthCheckingConfidence;
+        certainConfidence = isBackup || canBeChecked ? double.PositiveInfinity : ConfidenceWithoutCheck;
     }
 
     public override void Start()
@@ -72,7 +74,7 @@ public sealed class WindowsSpeechWakeWordDetector : WakeWordDetector
 
         long start = stream.FirstPosition + (long)(audio.AudioPosition.TotalSeconds * WaveAudio.SampleRate);
         long end = start + (long)(audio.Duration.TotalSeconds * WaveAudio.SampleRate);
-        ReportCandidate(start, end, e.Result.Confidence, ConfidenceWithoutCheck);
+        ReportCandidate(start, end, e.Result.Confidence, certainConfidence);
     }
 
     // The microphone as an endless stream, which is how the recognizer wants it.

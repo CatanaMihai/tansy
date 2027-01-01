@@ -31,7 +31,7 @@ public sealed class WakeWordService : IWakeWordService, IDisposable
         microphone = initializedMicrophone;
         verifier = new WakeWordVerifier(options);
         bool hasModel = OpenWakeWordModel.IsInstalled(options.WakeWordModelFolderPath, wakeWord);
-        WindowsSpeechWakeWordDetector windowsDetector = new(wakeWord, microphone, isBackup: hasModel);
+        WindowsSpeechWakeWordDetector windowsDetector = new(wakeWord, microphone, isBackup: hasModel, canBeChecked: verifier.IsAvailable);
         detectors = hasModel
             ? [new OpenWakeWordDetector(wakeWord, options.WakeWordModelFolderPath, microphone), windowsDetector]
             : [windowsDetector];
@@ -131,10 +131,17 @@ public sealed class WakeWordService : IWakeWordService, IDisposable
                 bool wasCalled = transcript is null
                     ? candidate.IsCertain
                     : WakeWordVerifier.SoundsLikeWakeWord(transcript, wakeWord);
+                // Whisper sometimes hears the name in other speech because it was told to expect it. The
+                // trained model rarely agrees by mistake, so only the Windows recognizer needs this.
+                if (wasCalled && transcript is not null && detectors.Count > 1 && detector is WindowsSpeechWakeWordDetector)
+                {
+                    wasCalled = await verifier.HearsNameWithoutHintAsync(audio, wakeWord);
+                }
+
                 // Other people's conversations stay out of the log.
                 TansyWindowsLogger.Log(
                     $"{detector.GetType().Name}: noticed something ({candidate.Confidence:0.00}, {roomSoundShare:0.00} from the room), "
-                    + $"checked in {stopwatch.ElapsedMilliseconds} ms: {(wasCalled ? $"called, '{transcript}'" : "not the wake word")}.");
+                    + $"checked in {stopwatch.ElapsedMilliseconds} ms: {(wasCalled ? $"called, '{transcript ?? "(could not check)"}'" : transcript is null ? "could not check, so ignored" : "not the wake word")}.");
 
                 // Something else may have started listening during the check.
                 if (wasCalled && !isPaused && isRunning)

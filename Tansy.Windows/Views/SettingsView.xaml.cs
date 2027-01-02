@@ -60,6 +60,34 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         ForgetEverythingButton.Content = ForgetEverythingLabel;
     }
 
+    private async void ConnectLightsButton_Click(object sender, RoutedEventArgs e) => await ConnectLightsAsync();
+
+    private async void GoveeKeyBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Enter)
+        {
+            await ConnectLightsAsync();
+        }
+    }
+
+    private async Task ConnectLightsAsync()
+    {
+        if (viewModel is not null && await viewModel.ConnectLightsAsync(GoveeKeyBox.Password))
+        {
+            GoveeKeyBox.Clear();
+        }
+    }
+
+    private async void RefreshLightsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (viewModel is not null)
+        {
+            await viewModel.RefreshLightsAsync();
+        }
+    }
+
+    private void DisconnectLightsButton_Click(object sender, RoutedEventArgs e) => viewModel?.DisconnectLights();
+
     private async void MicrophoneSettingsButton_Click(object sender, RoutedEventArgs e)
     {
         if (conversationOrchestrator is not null)

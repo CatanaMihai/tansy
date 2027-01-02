@@ -360,6 +360,9 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
             // Planners often put the search words in "text", which used to discard the whole action.
             Query = string.IsNullOrWhiteSpace(dto.Query) && IsQueryAction(actionType) ? dto.Text : dto.Query,
             Keys = dto.Keys,
+            HistoryId = dto.HistoryId,
+            LineNumber = dto.Line,
+            ReplacesLine = dto.ReplaceLine,
             VolumePercent = dto.VolumePercent,
             VolumeDelta = dto.VolumeDelta,
             Mute = dto.Mute,
@@ -368,6 +371,15 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
             AppCommandName = dto.AppCommandName,
             WorkflowName = dto.WorkflowName,
             FallbackKeys = dto.FallbackKeys,
+            Light = actionType != DesktopActionType.set_light ? null : new LightChange
+            {
+                LightNames = dto.Lights ?? [],
+                TurnOn = dto.TurnOn,
+                BrightnessPercent = dto.BrightnessPercent,
+                BrightnessDelta = dto.BrightnessDelta,
+                Color = dto.Color,
+                ColorTemperatureKelvin = dto.ColorTemperature
+            },
             CoordinateX = dto.Coordinates?.X,
             CoordinateY = dto.Coordinates?.Y,
             CoordinateScreenNumber = dto.Coordinates?.Screen
@@ -376,6 +388,7 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
 
     private static bool IsQueryAction(DesktopActionType actionType) =>
         actionType is DesktopActionType.play_media_query
+            or DesktopActionType.search_my_things
             or DesktopActionType.browser_search
             or DesktopActionType.browser_open_youtube_video;
 
@@ -1024,6 +1037,15 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
         [JsonPropertyName("keys")]
         public string[]? Keys { get; set; }
 
+        [JsonPropertyName("historyId")]
+        public int? HistoryId { get; set; }
+
+        [JsonPropertyName("line")]
+        public int? Line { get; set; }
+
+        [JsonPropertyName("replaceLine")]
+        public bool ReplaceLine { get; set; }
+
         [JsonPropertyName("volumePercent")]
         public int? VolumePercent { get; set; }
 
@@ -1047,6 +1069,24 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
 
         [JsonPropertyName("fallbackKeys")]
         public string[]? FallbackKeys { get; set; }
+
+        [JsonPropertyName("lights")]
+        public string[]? Lights { get; set; }
+
+        [JsonPropertyName("turnOn")]
+        public bool? TurnOn { get; set; }
+
+        [JsonPropertyName("brightnessPercent")]
+        public int? BrightnessPercent { get; set; }
+
+        [JsonPropertyName("brightnessDelta")]
+        public int? BrightnessDelta { get; set; }
+
+        [JsonPropertyName("color")]
+        public string? Color { get; set; }
+
+        [JsonPropertyName("colorTemperature")]
+        public int? ColorTemperature { get; set; }
 
         [JsonPropertyName("coordinates")]
         public CoordinatesDto? Coordinates { get; set; }

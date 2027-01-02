@@ -17,11 +17,9 @@ CLAUSE_PAUSE_SECONDS = 0.12
 SHORTEST_OPENING = 24
 
 
-def read_sentences():
+def read_lines():
     for line in iter(sys.stdin.readline, ""):
-        for sentence in re.split(r"(?<=[.!?])\s+", line.strip()):
-            if re.search(r"\w", sentence):
-                yield sentence
+        yield [sentence for sentence in re.split(r"(?<=[.!?])\s+", line.strip()) if re.search(r"\w", sentence)]
 
 
 def split_opening(sentence):
@@ -45,16 +43,21 @@ def main():
     kokoro.create("Hello there.", voice=voice, speed=speed, lang=language)
 
     is_opening = True
-    for sentence in read_sentences():
-        parts = split_opening(sentence) if is_opening else [sentence]
-        is_opening = False
-        for index, part in enumerate(parts):
-            samples, _ = kokoro.create(part, voice=voice, speed=speed, lang=language)
-            pause = SENTENCE_PAUSE_SECONDS if index == len(parts) - 1 else CLAUSE_PAUSE_SECONDS
-            silence = np.zeros(int(SAMPLE_RATE * pause), dtype=np.float32)
-            audio = np.clip(np.concatenate([samples, silence]), -1, 1) * 32767
-            audio_output.write(audio.astype("<i2").tobytes())
-            audio_output.flush()
+    written_bytes = 0
+    for sentences in read_lines():
+        for sentence in sentences:
+            parts = split_opening(sentence) if is_opening else [sentence]
+            is_opening = False
+            for index, part in enumerate(parts):
+                samples, _ = kokoro.create(part, voice=voice, speed=speed, lang=language)
+                pause = SENTENCE_PAUSE_SECONDS if index == len(parts) - 1 else CLAUSE_PAUSE_SECONDS
+                silence = np.zeros(int(SAMPLE_RATE * pause), dtype=np.float32)
+                audio = (np.clip(np.concatenate([samples, silence]), -1, 1) * 32767).astype("<i2").tobytes()
+                audio_output.write(audio)
+                audio_output.flush()
+                written_bytes += len(audio)
+        # Lets Tansy know which words are being heard. See SpokenTextTracker.cs.
+        print(f"line-end {written_bytes}", file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

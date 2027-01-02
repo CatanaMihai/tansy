@@ -42,6 +42,9 @@
                 <StackPanel>
                     <RadioButton x:Name="HomeTab" Content="Home" Tag="&#xE80F;" Style="{StaticResource SidebarItem}" GroupName="Sidebar" IsChecked="True" Checked="Tab_Checked"/>
                     <RadioButton x:Name="NotesTab" Content="Notes" Tag="&#xE70B;" Style="{StaticResource SidebarItem}" GroupName="Sidebar" Checked="Tab_Checked"/>
+                    <RadioButton x:Name="QuizzesTab" Content="Quizzes" Tag="&#xE9D5;" Style="{StaticResource SidebarItem}" GroupName="Sidebar" Checked="Tab_Checked"/>
+                    <RadioButton x:Name="BoardButton" Content="Board" Tag="&#xE790;" Style="{StaticResource SidebarItem}" GroupName="Board" ToolTip="Opens in its own window" Click="BoardButton_Click"/>
+                    <RadioButton x:Name="ActivityTab" Content="Activity" Tag="&#xE81C;" Style="{StaticResource SidebarItem}" GroupName="Sidebar" Checked="Tab_Checked"/>
                     <RadioButton x:Name="SettingsTab" Content="Settings" Tag="&#xE713;" Style="{StaticResource SidebarItem}" GroupName="Sidebar" Checked="Tab_Checked"/>
                 </StackPanel>
             </DockPanel>
@@ -49,6 +52,8 @@
 
         <views:HomeView x:Name="Home" Grid.Column="1"/>
         <views:NotesView x:Name="Notes" Grid.Column="1" Visibility="Collapsed"/>
+        <views:QuizView x:Name="Quizzes" Grid.Column="1" Visibility="Collapsed"/>
+        <views:ActivityView x:Name="Activity" Grid.Column="1" Visibility="Collapsed"/>
         <views:SettingsView x:Name="Settings" Grid.Column="1" Visibility="Collapsed"/>
 
         <!-- Window buttons -->

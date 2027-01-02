@@ -32,7 +32,8 @@ Tansy should behave like a real desktop assistant on Windows:
 - central orchestration in `Core/ConversationOrchestrator.cs`
 - MVVM-style UI state flow
 - overlay window with an orb beside the mouse for visible assistant presence
-- light and dark themes in `Themes/`, screens in `Views/`, typeset notes via `Services/Notes/NoteMarkup.cs` (see `AGENTS.md`)
+- light and dark themes in `Themes/` (deep green, with marigold for the flower and the arrow), screens in `Views/`, typeset notes via `Services/Notes/NoteMarkup.cs` (see `AGENTS.md`)
+- a drawing board (`Services/Board/`) where an arrow points at what is being said (`Core/BoardNarration.cs`), quizzes, review list, unfinished tasks and undoable action history (`Services/Progress/`), and one search over the user's things (`Services/Search/`); see `AGENTS.md`
 
 ### AI + speech
 
@@ -45,6 +46,7 @@ Tansy should behave like a real desktop assistant on Windows:
 - Questions are answered out loud, with `lookUp` for anything that changes. Only an explicit request opens a browser
 - Windows and keys: find windows with `WindowFinder`, bring them forward with `WindowActivator.BringToFront`, press keys with `KeyboardInput` (all in `Services/Desktop/`). Windows may refuse to bring a window forward, so never send keys unless `BringToFront` or `IsInFront` returned true: a file name once ended up in a chat and was sent. The planner gets a window list with ids and returns one as `windowHandleHint`
 - Subscription modes act in steps: `lookAgain` in a reply makes `ContinueTaskAsync` take a new screenshot and carry on, up to seven looks
+- The arrow also points at the user's own screen (`{screen1 x,y name}` marks), and guides and code go one step at a time, with the user typing unless they ask Tansy to write (`guide` and `write_code` in a reply, `StepGuideTracker`, `EditorCaret`); see `AGENTS.md`
 - Subscription modes have their own prompt, reading context (selected text, page text, window close-up) and streamed speech; see `AGENTS.md`
 - Worker mode only:
 - AssemblyAI streaming transcription via Worker

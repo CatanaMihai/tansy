@@ -38,7 +38,7 @@ public sealed class OverlayWindowViewModel : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(OrbSize));
             OnPropertyChanged(nameof(OrbVisibility));
-            OnPropertyChanged(nameof(RingVisibility));
+            OnPropertyChanged(nameof(ArrowVisibility));
         }
     }
 
@@ -55,7 +55,7 @@ public sealed class OverlayWindowViewModel : INotifyPropertyChanged
 
     // Out of the way at rest, and larger once there is something to show.
     public double OrbSize => VisualState == OverlayVisualState.Standby ? 16 : 40;
-    public Visibility RingVisibility => VisualState == OverlayVisualState.Pointing ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ArrowVisibility => VisualState == OverlayVisualState.Pointing ? Visibility.Visible : Visibility.Collapsed;
     public Visibility OrbVisibility => VisualState == OverlayVisualState.Pointing ? Visibility.Collapsed : Visibility.Visible;
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)

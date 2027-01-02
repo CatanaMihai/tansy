@@ -69,7 +69,7 @@ public sealed class WindowsScreenCaptureService : IScreenCaptureService
             return new CompanionScreenCapture
             {
                 ImageData = imageMemoryStream.ToArray(),
-                Label = $"close-up of the window in use, \"{window.Title}\", for reading only",
+                Label = $"close-up of the window in use, \"{window.Title}\", for reading and for marks",
                 ScreenId = "close-up",
                 DeviceName = "",
                 IsPrimary = false,

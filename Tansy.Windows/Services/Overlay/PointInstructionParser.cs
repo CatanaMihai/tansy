@@ -5,7 +5,7 @@ namespace Tansy.Windows.Services.Overlay;
 
 public static partial class PointInstructionParser
 {
-    [GeneratedRegex(@"\[POINT:(?:none|(\d+)\s*,\s*(\d+)(?::([^\]:\s][^\]:]*?))?(?::screen(\d+))?)\]\s*$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\[POINT:(?:none|(\d+)\s*,\s*(\d+)(?::(?!screen\d+\])([^\]:\s][^\]]*?))?(?::screen(\d+))?)\]\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex PointInstructionRegex();
 
     public static PointInstruction Parse(string responseText)

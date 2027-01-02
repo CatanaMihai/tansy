@@ -60,6 +60,8 @@ public sealed class MemoryStore : IMemoryStore
             CurrentTaskMemory = new TaskMemory(),
             LongTermMemory = snapshot.LongTermMemory,
             SessionTurns = snapshot.SessionTurns,
+            RecentConversation = snapshot.RecentConversation,
+            LastTalkedAt = snapshot.LastTalkedAt,
             ArchivedTaskSummaries = snapshot.ArchivedTaskSummaries
         });
     }
@@ -84,6 +86,8 @@ public sealed class MemoryStore : IMemoryStore
             CurrentTaskMemory = snapshot.CurrentTaskMemory,
             LongTermMemory = new LongTermMemory(),
             SessionTurns = snapshot.SessionTurns,
+            RecentConversation = snapshot.RecentConversation,
+            LastTalkedAt = snapshot.LastTalkedAt,
             ArchivedTaskSummaries = snapshot.ArchivedTaskSummaries
         });
     }
@@ -109,6 +113,8 @@ public sealed class MemoryStore : IMemoryStore
             CurrentTaskMemory = snapshot.CurrentTaskMemory,
             LongTermMemory = snapshot.LongTermMemory,
             SessionTurns = snapshot.SessionTurns,
+            RecentConversation = snapshot.RecentConversation,
+            LastTalkedAt = snapshot.LastTalkedAt,
             ArchivedTaskSummaries = archivedTaskSummaries
         });
     }

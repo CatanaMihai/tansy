@@ -31,6 +31,28 @@ internal static class BrowserTabSwitcher
         return browserWindows.Count > 0 && TrySearchTabs(browserWindows, wantedTitle);
     }
 
+    // Browsers only share their tabs when they have accessibility turned on, so this can miss some.
+    public static IReadOnlyList<(string Title, WindowInfo Window)> ListTabs(IReadOnlyList<WindowInfo> windows)
+    {
+        string[] browsers = ["brave", "chrome", "msedge", "firefox", "opera", "vivaldi"];
+        List<(string, WindowInfo)> tabs = [];
+        foreach (WindowInfo window in windows.Where(window => browsers.Contains(window.ProcessName.ToLowerInvariant())))
+        {
+            try
+            {
+                tabs.AddRange(AutomationElement.FromHandle(window.Handle)
+                    .FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem))
+                    .Cast<AutomationElement>()
+                    .Select(tab => (tab.Current.Name, window)));
+            }
+            catch (Exception exception)
+            {
+                TansyWindowsLogger.LogException("BrowserTabSwitcher.ListTabs", exception);
+            }
+        }
+        return tabs;
+    }
+
     private static bool TrySelectTab(WindowInfo browserWindow, string wantedTitle)
     {
         try

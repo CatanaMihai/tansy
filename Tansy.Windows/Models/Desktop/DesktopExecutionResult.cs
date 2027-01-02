@@ -6,6 +6,8 @@ public sealed class DesktopExecutionResult
     public required string SpokenOutcome { get; init; }
     public string? FailedActionType { get; init; }
     public string? FailureReason { get; init; }
+    // What a search or a file said, for the assistant to read before it answers.
+    public string Findings { get; init; } = "";
     public bool NeedsRepair { get; init; }
     public string VerificationSummary { get; init; } = "";
     public IReadOnlyList<string> CompletedActionSummaries { get; init; } = [];

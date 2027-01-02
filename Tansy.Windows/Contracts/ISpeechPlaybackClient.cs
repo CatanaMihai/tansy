@@ -4,6 +4,9 @@ public interface ISpeechPlaybackClient
 {
     event EventHandler? PlaybackStarted;
     event EventHandler? PlaybackCompleted;
+    // How many characters of the current text have been said so far, with one space between
+    // sentences. Voices that cannot tell never raise it.
+    event Action<int>? CharactersSpoken { add { } remove { } }
 
     Task SpeakTextAsync(string text, CancellationToken cancellationToken);
     // Speaks sentences while later ones are still being written. Voices that cannot do that

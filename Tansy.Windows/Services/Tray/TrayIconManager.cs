@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using Tansy.Windows.Core;
 using Tansy.Windows.Infrastructure;
+using Tansy.Windows.Services.Board;
 
 namespace Tansy.Windows.Services.Tray;
 
@@ -9,10 +10,12 @@ public sealed class TrayIconManager : IDisposable
 {
     private readonly MainWindow mainWindow;
     private readonly ConversationOrchestrator conversationOrchestrator;
+    private readonly BoardService board;
     private NotifyIcon? notifyIcon;
 
-    public TrayIconManager(MainWindow initializedMainWindow, ConversationOrchestrator initializedConversationOrchestrator)
+    public TrayIconManager(MainWindow initializedMainWindow, ConversationOrchestrator initializedConversationOrchestrator, BoardService initializedBoard)
     {
+        board = initializedBoard;
         mainWindow = initializedMainWindow;
         conversationOrchestrator = initializedConversationOrchestrator;
     }
@@ -48,6 +51,7 @@ public sealed class TrayIconManager : IDisposable
     {
         ToolStripMenuItem openItem = new("Open Tansy", null, (_, _) => mainWindow.BringForward());
         ToolStripMenuItem notesItem = new("Notes", null, (_, _) => mainWindow.ShowNotes());
+        ToolStripMenuItem boardItem = new("Board", null, (_, _) => board.Open());
         ToolStripMenuItem listeningItem = new("Listening", null, async (_, _) =>
         {
             if (conversationOrchestrator.IsRunning)
@@ -71,7 +75,7 @@ public sealed class TrayIconManager : IDisposable
             Font = new Font("Segoe UI", 9.5f),
             Padding = new Padding(4, 6, 4, 6)
         };
-        menu.Items.AddRange([openItem, notesItem, new ToolStripSeparator(), listeningItem, new ToolStripSeparator(), quitItem]);
+        menu.Items.AddRange([openItem, notesItem, boardItem, new ToolStripSeparator(), listeningItem, new ToolStripSeparator(), quitItem]);
         foreach (ToolStripMenuItem item in menu.Items.OfType<ToolStripMenuItem>())
         {
             item.Padding = new Padding(4, 5, 4, 5);

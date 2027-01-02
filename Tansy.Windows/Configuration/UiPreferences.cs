@@ -19,6 +19,8 @@ public sealed class UiPreferences
     public double NoteScale { get; set; } = 1;
     public double NoteWindowWidth { get; set; } = 460;
     public double NoteWindowHeight { get; set; } = 620;
+    public double BoardWindowWidth { get; set; } = 1120;
+    public double BoardWindowHeight { get; set; } = 800;
 
     public static UiPreferences Load(string directoryPath)
     {

@@ -1,6 +1,8 @@
 using Tansy.Windows.Core;
 using Tansy.Windows.Infrastructure;
+using Tansy.Windows.Services.Board;
 using Tansy.Windows.Services.Overlay;
+using Tansy.Windows.Services.Progress;
 using Tansy.Windows.ViewModels;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -13,6 +15,7 @@ public partial class MainWindow : Window
     private const string MaximizeIcon = "\uE922";
     private const string RestoreIcon = "\uE923";
     private ConversationOrchestrator? conversationOrchestrator;
+    private BoardService? board;
     private bool allowCloseToExit;
 
     public MainWindow()
@@ -26,12 +29,17 @@ public partial class MainWindow : Window
     public void Initialize(
         MainWindowViewModel viewModel,
         ConversationOrchestrator initializedConversationOrchestrator,
-        NoteOverlayService noteOverlayService)
+        NoteOverlayService noteOverlayService,
+        BoardService initializedBoard,
+        AssistantProgress progress)
     {
+        board = initializedBoard;
         conversationOrchestrator = initializedConversationOrchestrator;
         DataContext = viewModel;
         Home.Initialize(viewModel, initializedConversationOrchestrator);
         Notes.Initialize(viewModel.Notes, noteOverlayService);
+        Quizzes.Initialize(progress, initializedConversationOrchestrator, ShowQuizzes);
+        Activity.Initialize(progress, initializedConversationOrchestrator);
         Settings.Initialize(viewModel, initializedConversationOrchestrator, RestartTansyOnly);
     }
 
@@ -53,6 +61,12 @@ public partial class MainWindow : Window
         BringForward();
     }
 
+    private void ShowQuizzes()
+    {
+        QuizzesTab.IsChecked = true;
+        BringForward();
+    }
+
     public void AllowCloseToExit()
     {
         allowCloseToExit = true;
@@ -69,7 +83,16 @@ public partial class MainWindow : Window
         }
         Home.Visibility = HomeTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         Notes.Visibility = NotesTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        Quizzes.Visibility = QuizzesTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        Activity.Visibility = ActivityTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         Settings.Visibility = SettingsTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BoardButton_Click(object sender, RoutedEventArgs e)
+    {
+        // It looks like the other items but opens its own window, so the current screen stays chosen.
+        BoardButton.IsChecked = false;
+        board?.Open();
     }
 
     private async void ListeningSwitch_Click(object sender, RoutedEventArgs e)

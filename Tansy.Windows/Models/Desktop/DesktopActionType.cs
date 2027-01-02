@@ -14,6 +14,7 @@ public enum DesktopActionType
     browser_search,
     browser_open_youtube_video,
     type_text,
+    write_code,
     press_keys,
     set_system_volume,
     media_play_pause,
@@ -30,5 +31,10 @@ public enum DesktopActionType
     select_app_command,
     run_app_workflow,
     show_note,
-    browser_read_page
+    browser_read_page,
+    set_light,
+    search_my_things,
+    read_file,
+    open_file,
+    undo_action
 }

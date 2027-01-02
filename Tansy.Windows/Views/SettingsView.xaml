@@ -113,6 +113,23 @@
                     </WrapPanel>
                 </StackPanel></Border>
                 <TextBlock Text="To add or remove something, just tell Tansy to remember or forget it." Style="{StaticResource GroupFooter}"/>
+                <TextBlock Text="Lights" Style="{StaticResource GroupHeader}"/>
+                <Border Style="{StaticResource Card}">
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Govee" Tag="{Binding LightsStatus}">
+                        <StackPanel Orientation="Horizontal" IsEnabled="{Binding CanCheckLights}">
+                            <StackPanel Orientation="Horizontal" Visibility="{Binding HasNoLightsConnected, Converter={StaticResource VisibleWhenTrue}}">
+                                <PasswordBox x:Name="GoveeKeyBox" Width="240" Margin="0,0,8,0" KeyDown="GoveeKeyBox_KeyDown" AutomationProperties.Name="Govee API key"/>
+                                <Button Content="Connect" Style="{StaticResource SecondaryButton}" Click="ConnectLightsButton_Click" AutomationProperties.Name="Connect Govee lights"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Visibility="{Binding HasLightsConnected, Converter={StaticResource VisibleWhenTrue}}">
+                                <Button Content="Check again" Style="{StaticResource SecondaryButton}" Click="RefreshLightsButton_Click" AutomationProperties.Name="Check for Govee lights again"/>
+                                <Button Content="Disconnect" Style="{StaticResource DestructiveButton}" Click="DisconnectLightsButton_Click" AutomationProperties.Name="Disconnect Govee lights"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                </Border>
+                <TextBlock Text="{Binding LightsProblem}" Style="{StaticResource GroupFooter}" Foreground="{DynamicResource Danger}" AutomationProperties.LiveSetting="Polite" Visibility="{Binding HasLightsProblem, Converter={StaticResource VisibleWhenTrue}}"/>
+                <TextBlock Text="The key is free. In the Govee Home app, open Profile, Settings, then Apply for API Key. Tansy keeps it encrypted on this PC and only sends it to Govee." Style="{StaticResource GroupFooter}"/>
                 <TextBlock Text="Permissions" Style="{StaticResource GroupHeader}"/>
                 <Border Style="{StaticResource Card}"><StackPanel>
                     <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Microphone">

@@ -74,7 +74,7 @@ public sealed class CodexCliRunner : ISubscriptionCliRunner
             CodexAppServer runningServer = await GetServerAsync(timeout.Token);
             string threadId = TakePreparedThread(runningServer, subscriptionPrompt)
                 ?? await StartThreadAsync(runningServer, subscriptionPrompt.SystemPrompt, subscriptionPrompt.CanSearchWeb, timeout.Token);
-            return await RunTurnAsync(runningServer, threadId, subscriptionPrompt, onAccumulatedTextUpdated, timeout.Token);
+            return await RunTurnAsync(runningServer, threadId, subscriptionPrompt, subscriptionPrompt.NeedsCarefulThought ? subscriptionOptions.CarefulEffort : subscriptionOptions.UsualEffort, onAccumulatedTextUpdated, timeout.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -134,6 +134,7 @@ public sealed class CodexCliRunner : ISubscriptionCliRunner
         CodexAppServer runningServer,
         string threadId,
         SubscriptionPrompt subscriptionPrompt,
+        string effort,
         Action<string> onAccumulatedTextUpdated,
         CancellationToken cancellationToken)
     {
@@ -143,7 +144,7 @@ public sealed class CodexCliRunner : ISubscriptionCliRunner
         {
             JsonElement result = await runningServer.CallAsync(
                 "turn/start",
-                new JsonObject { ["threadId"] = threadId, ["effort"] = "low", ["input"] = BuildInput(subscriptionPrompt) },
+                new JsonObject { ["threadId"] = threadId, ["effort"] = effort, ["input"] = BuildInput(subscriptionPrompt) },
                 cancellationToken);
             turnId = result.GetProperty("turn").GetProperty("id").GetString() ?? "";
 

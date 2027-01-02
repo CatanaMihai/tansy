@@ -38,8 +38,9 @@ internal static class SubscriptionReplyParser
     }
 
     // The part of spokenResponse that has arrived so far.
-    public static string ExtractPartialSpokenResponse(string partialReplyText)
+    public static string ExtractPartialSpokenResponse(string partialReplyText, out bool isComplete)
     {
+        isComplete = false;
         Match start = SpokenResponseStartPattern.Match(partialReplyText);
         if (!start.Success)
         {
@@ -52,6 +53,7 @@ internal static class SubscriptionReplyParser
             char character = partialReplyText[index];
             if (character == '"')
             {
+                isComplete = true;
                 break;
             }
 
@@ -104,17 +106,20 @@ internal static class SubscriptionReplyParser
 
         return new AssistantPlanResponse
         {
-            SpokenResponse = reply.SpokenResponse!.Trim(),
+            SpokenResponse = BoardPointerReader.TakeOut(reply.SpokenResponse!, out _).Trim(),
             InterpretedUserGoal = reply.UnderstoodRequest ?? "",
             TargetResolutionConfidence = 0.9,
             NeedsConfirmation = reply.NeedsConfirmation,
             ConfirmationReason = reply.ConfirmationQuestion,
             PointInstruction = reply.PointInstruction,
             LookUpQuestion = reply.LookUp ?? "",
-            NeedsAnotherLook = reply.LookAgain && actions.Count > 0,
+            // Code that went in wrong is easy to miss, and explaining it means pointing at it.
+            NeedsAnotherLook = actions.Any(action => action.ActionType == DesktopActionType.write_code) || (reply.LookAgain && actions.Count > 0),
             ShouldIgnore = reply.Ignore && actions.Count == 0,
             NoteTitle = reply.Note?.Title ?? "",
             NoteContent = reply.Note?.Content ?? "",
+            Board = BoardReplyReader.Read(reply.Board),
+            Progress = ProgressReplyReader.Read(reply.Review, reply.Tasks, reply.Quiz, reply.Practice, reply.Guide),
             FactsToRemember = reply.Remember ?? [],
             FactsToForget = reply.Forget ?? [],
             Plan = new DesktopActionPlan { Actions = actions }
@@ -176,6 +181,12 @@ internal static class SubscriptionReplyParser
         public string? SpokenResponse { get; set; }
         public string? PointInstruction { get; set; }
         public ReplyNote? Note { get; set; }
+        public JsonElement? Board { get; set; }
+        public JsonElement? Quiz { get; set; }
+        public JsonElement? Practice { get; set; }
+        public JsonElement? Guide { get; set; }
+        public JsonElement? Review { get; set; }
+        public JsonElement? Tasks { get; set; }
         public List<string>? Remember { get; set; }
         public List<string>? Forget { get; set; }
     }

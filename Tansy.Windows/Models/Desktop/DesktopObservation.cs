@@ -21,4 +21,6 @@ public sealed class DesktopObservation
     public BrowserPageSnapshot? BrowserPage { get; init; }
     public ReadingContext? Reading { get; init; }
     public IReadOnlyList<string> InstalledMusicApps { get; init; } = [];
+    public bool HasLightsConnected { get; init; }
+    public IReadOnlyList<string> LightNames { get; init; } = [];
 }

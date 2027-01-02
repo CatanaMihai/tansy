@@ -1,5 +1,6 @@
 using Tansy.Windows.Models;
 using Tansy.Windows.Models.Assistant;
+using Tansy.Windows.Models.Board;
 using Tansy.Windows.Models.Memory;
 
 namespace Tansy.Windows.Models.Desktop;
@@ -26,4 +27,6 @@ public sealed class DesktopPlanningRequest
     public string FailedAttemptSummary { get; init; } = "";
     public bool IsConversation { get; init; }
     public string StepsSoFar { get; init; } = "";
+    public string ProgressSummary { get; init; } = "";
+    public BoardContext? Board { get; init; }
 }

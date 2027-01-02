@@ -1,3 +1,6 @@
+using Tansy.Windows.Models.Board;
+using Tansy.Windows.Models.Progress;
+
 namespace Tansy.Windows.Models.Desktop;
 
 public sealed class AssistantPlanResponse
@@ -19,6 +22,8 @@ public sealed class AssistantPlanResponse
     public string LookUpQuestion { get; init; } = "";
     public string NoteTitle { get; init; } = "";
     public string NoteContent { get; init; } = "";
+    public ProgressChanges? Progress { get; init; }
+    public BoardDrawing? Board { get; init; }
     public IReadOnlyList<string> FactsToRemember { get; init; } = [];
     public IReadOnlyList<string> FactsToForget { get; init; } = [];
 }

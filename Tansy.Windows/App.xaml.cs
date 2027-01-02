@@ -3,14 +3,18 @@ using Tansy.Windows.Contracts;
 using Tansy.Windows.Core;
 using Tansy.Windows.Services.Audio;
 using Tansy.Windows.Services.Assistant;
+using Tansy.Windows.Services.Board;
 using Tansy.Windows.Services.Chat;
 using Tansy.Windows.Services.Chat.Subscription;
 using Tansy.Windows.Services.Desktop;
 using Tansy.Windows.Services.Desktop.Interaction;
+using Tansy.Windows.Services.Lights;
 using Tansy.Windows.Services.Notes;
 using Tansy.Windows.Services.Overlay;
 using Tansy.Windows.Services.Permissions;
+using Tansy.Windows.Services.Progress;
 using Tansy.Windows.Services.ScreenCapture;
+using Tansy.Windows.Services.Search;
 using Tansy.Windows.Services.Shortcuts;
 using Tansy.Windows.Services.Speech;
 using Tansy.Windows.Services.Transcription;
@@ -34,6 +38,8 @@ public partial class App : System.Windows.Application
     private ISubscriptionCliRunner? subscriptionCliRunner;
     private ISpeechPlaybackClient? speechPlaybackClient;
     private ThemeService? themeService;
+    private GoveeLightService? lightService;
+    private BoardService? board;
 
     public App()
     {
@@ -86,6 +92,9 @@ public partial class App : System.Windows.Application
         otherAppsVolume = new OtherAppsVolume();
         microphone = new EchoCancelledMicrophone();
         IUiAutomationService uiAutomationService = new WindowsUiAutomationService();
+        lightService = new GoveeLightService(new GoveeKeyStore(windowsAppSettingsStore.SettingsDirectoryPath));
+        // Starts fetching the list, so that the first request already knows the lights.
+        _ = lightService.LightNames;
         IApplicationWorkflowLibrary applicationWorkflowLibrary = new ApplicationWorkflowLibrary();
 
         IDesktopStateService desktopStateService = new DesktopStateService(
@@ -93,10 +102,17 @@ public partial class App : System.Windows.Application
             installedAppCatalogService,
             mediaSessionService,
             systemControlService,
-            uiAutomationService);
+            uiAutomationService,
+            lightService);
 
         NoteOverlayService noteOverlayService = new(uiPreferences);
+        BoardStore boardStore = new(windowsAppSettingsStore.SettingsDirectoryPath);
+        board = new BoardService(uiPreferences, boardStore);
+        NotesStore notesStore = new(windowsAppSettingsStore.SettingsDirectoryPath);
+        AssistantProgress progress = new(windowsAppSettingsStore.SettingsDirectoryPath);
 
+        PersonalSearch personalSearch = new(notesStore, boardStore);
+        personalSearch.Prepare();
         IDesktopActionExecutor desktopActionExecutor = new DesktopActionExecutor(
             mediaSessionService,
             systemControlService,
@@ -104,7 +120,10 @@ public partial class App : System.Windows.Application
             windowInventoryService,
             uiAutomationService,
             applicationWorkflowLibrary,
-            noteOverlayService);
+            noteOverlayService,
+            lightService,
+            progress.Actions,
+            personalSearch);
 
         IChatClient chatClient;
         IDesktopPlanningClient desktopPlanningClient;
@@ -177,18 +196,22 @@ public partial class App : System.Windows.Application
                 SubscriptionOptions.CodexRuntimeMode => "Your ChatGPT subscription, through Codex",
                 _ => workerProxyOptions.SourceDescription
             },
-            noteOverlayService);
+            noteOverlayService,
+            board,
+            progress);
+        _ = new StepGuideOverlayService(progress.Guide, conversationOrchestrator);
 
-        NotesViewModel notesViewModel = new(new NotesStore(windowsAppSettingsStore.SettingsDirectoryPath), uiPreferences);
+        NotesViewModel notesViewModel = new(notesStore, uiPreferences);
         MainWindowViewModel mainWindowViewModel = new(
             conversationOrchestrator,
             runtimeConfiguration,
             windowsAppSettingsStore,
             notesViewModel,
-            uiPreferences);
+            uiPreferences,
+            lightService);
 
         mainWindow = new MainWindow();
-        mainWindow.Initialize(mainWindowViewModel, conversationOrchestrator, noteOverlayService);
+        mainWindow.Initialize(mainWindowViewModel, conversationOrchestrator, noteOverlayService, board, progress);
         noteOverlayService.Initialize(notesViewModel.Add, note =>
         {
             notesViewModel.Reveal(note);
@@ -203,7 +226,7 @@ public partial class App : System.Windows.Application
 
         singleInstance.WhenAskedToOpen(() => Dispatcher.BeginInvoke(mainWindow.BringForward));
 
-        trayIconManager = new TrayIconManager(mainWindow, conversationOrchestrator);
+        trayIconManager = new TrayIconManager(mainWindow, conversationOrchestrator, board);
         trayIconManager.Initialize();
 
         _ = uiPreferences.StartsListeningOnLaunch
@@ -214,9 +237,11 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         otherAppsVolume?.RestoreNow();
+        board?.SaveNow();
         (wakeWordService as IDisposable)?.Dispose();
         (transcriptionProvider as IDisposable)?.Dispose();
         microphone?.Dispose();
+        lightService?.Dispose();
         subscriptionCliRunner?.Dispose();
         trayIconManager?.Dispose();
         themeService?.Dispose();

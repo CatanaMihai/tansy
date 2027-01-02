@@ -11,6 +11,7 @@ public sealed class FallbackSpeechPlaybackClient : ISpeechPlaybackClient, IDispo
 
     public event EventHandler? PlaybackStarted;
     public event EventHandler? PlaybackCompleted;
+    public event Action<int>? CharactersSpoken;
 
     public FallbackSpeechPlaybackClient(ISpeechPlaybackClient initializedPrimaryClient, ISpeechPlaybackClient initializedFallbackClient)
     {
@@ -19,6 +20,8 @@ public sealed class FallbackSpeechPlaybackClient : ISpeechPlaybackClient, IDispo
 
         primaryClient.PlaybackStarted += HandlePlaybackStarted;
         primaryClient.PlaybackCompleted += HandlePlaybackCompleted;
+        primaryClient.CharactersSpoken += count => CharactersSpoken?.Invoke(count);
+        fallbackClient.CharactersSpoken += count => CharactersSpoken?.Invoke(count);
         fallbackClient.PlaybackStarted += HandlePlaybackStarted;
         fallbackClient.PlaybackCompleted += HandlePlaybackCompleted;
     }

@@ -63,7 +63,8 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
         Action<string> onAccumulatedTextUpdated,
         CancellationToken cancellationToken)
     {
-        Process? waitingProcess = subscriptionPrompt.CanSearchWeb ? null : TakePreparedProcess(subscriptionPrompt.SystemPrompt);
+        // The effort is fixed when the process starts, and the waiting one has the usual effort.
+        Process? waitingProcess = subscriptionPrompt.CanSearchWeb || subscriptionPrompt.NeedsCarefulThought ? null : TakePreparedProcess(subscriptionPrompt.SystemPrompt);
         if (waitingProcess is not null)
         {
             try
@@ -79,7 +80,7 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
         try
         {
             return await RunWithProcessAsync(
-                StartClaudeProcess(subscriptionPrompt.SystemPrompt, subscriptionPrompt.CanSearchWeb),
+                StartClaudeProcess(subscriptionPrompt.SystemPrompt, subscriptionPrompt.CanSearchWeb, subscriptionPrompt.NeedsCarefulThought),
                 subscriptionPrompt,
                 onAccumulatedTextUpdated,
                 cancellationToken);
@@ -125,7 +126,7 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
         }
     }
 
-    private Process StartClaudeProcess(string systemPrompt, bool canSearchWeb = false)
+    private Process StartClaudeProcess(string systemPrompt, bool canSearchWeb = false, bool needsCarefulThought = false)
     {
         string modelName = string.IsNullOrWhiteSpace(subscriptionOptions.ClaudeModel)
             ? SubscriptionOptions.DefaultClaudeModel
@@ -143,7 +144,7 @@ public sealed class ClaudeCodeCliRunner : ISubscriptionCliRunner
                 "--tools", canSearchWeb ? "WebSearch" : "",
                 .. canSearchWeb ? new[] { "--allowedTools", "WebSearch" } : [],
                 "--model", SubscriptionCliProcess.ValidateModelName(modelName),
-                "--effort", subscriptionOptions.ClaudeEffort,
+                "--effort", needsCarefulThought ? subscriptionOptions.CarefulEffort : subscriptionOptions.UsualEffort,
                 "--no-session-persistence",
                 "--system-prompt-file", WriteSystemPromptFile(systemPrompt),
                 "--input-format", "stream-json",

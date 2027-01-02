@@ -5,33 +5,33 @@
              Focusable="False" IsHitTestVisible="False">
     <Viewbox>
         <Grid Width="40" Height="40">
-            <Ellipse x:Name="Body">
-                <Ellipse.Fill>
-                    <LinearGradientBrush StartPoint="0.1,0" EndPoint="0.9,1">
-                        <GradientStop Color="#36C5FF" Offset="0"/>
-                        <GradientStop Color="#2F7BFF" Offset="0.45"/>
-                        <GradientStop Color="#8A4DFF" Offset="1"/>
-                    </LinearGradientBrush>
-                </Ellipse.Fill>
-            </Ellipse>
-            <Ellipse x:Name="PausedBody" Fill="{DynamicResource SwitchOff}" Visibility="Collapsed"/>
-            <Ellipse x:Name="Shine">
-                <Ellipse.Fill>
-                    <RadialGradientBrush Center="0.32,0.24" GradientOrigin="0.32,0.24" RadiusX="0.62" RadiusY="0.62">
-                        <GradientStop Color="#8CFFFFFF" Offset="0"/>
-                        <GradientStop Color="#00FFFFFF" Offset="1"/>
-                    </RadialGradientBrush>
-                </Ellipse.Fill>
-            </Ellipse>
-            <Path x:Name="Spinner" Data="M 20,9 A 11,11 0 1 1 9,20" Stroke="White" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+            <!-- A tansy flower: round golden petals. Grey while Tansy is not listening. -->
+            <Path x:Name="Petals" Fill="#FFBE2E">
+                <Path.Data>
+                    <GeometryGroup FillRule="Nonzero">
+                        <EllipseGeometry Center="20,20" RadiusX="13.8" RadiusY="13.8"/>
+                        <EllipseGeometry Center="20.00,6.20" RadiusX="6.2" RadiusY="6.2"/>
+                        <EllipseGeometry Center="29.76,10.24" RadiusX="6.2" RadiusY="6.2"/>
+                        <EllipseGeometry Center="33.80,20.00" RadiusX="6.2" RadiusY="6.2"/>
+                        <EllipseGeometry Center="29.76,29.76" RadiusX="6.2" RadiusY="6.2"/>
+                        <EllipseGeometry Center="20.00,33.80" RadiusX="6.2" RadiusY="6.2"/>
+                        <EllipseGeometry Center="10.24,29.76" RadiusX="6.2" RadiusY="6.2"/>
+                        <EllipseGeometry Center="6.20,20.00" RadiusX="6.2" RadiusY="6.2"/>
+                        <EllipseGeometry Center="10.24,10.24" RadiusX="6.2" RadiusY="6.2"/>
+                    </GeometryGroup>
+                </Path.Data>
+            </Path>
+            <Path x:Name="Arrow" Data="M 15.3,11 L 15.3,27.1 L 19,23.6 L 21.7,29.4 L 24.5,28.1 L 21.9,22.4 L 27,22.4 Z" Fill="#0F3D30"
+                  Stroke="#0F3D30" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+            <Path x:Name="Spinner" Data="M 20,9 A 11,11 0 1 1 9,20" Stroke="#0F3D30" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                   Visibility="Collapsed" RenderTransformOrigin="0.5,0.5" Width="40" Height="40">
                 <Path.RenderTransform><RotateTransform x:Name="SpinnerTurn"/></Path.RenderTransform>
             </Path>
             <StackPanel x:Name="Bars" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
-                <Border Width="3" Height="10" CornerRadius="1.5" Background="White" Margin="1.5,0" RenderTransformOrigin="0.5,0.5"><Border.RenderTransform><ScaleTransform/></Border.RenderTransform></Border>
-                <Border Width="3" Height="18" CornerRadius="1.5" Background="White" Margin="1.5,0" RenderTransformOrigin="0.5,0.5"><Border.RenderTransform><ScaleTransform/></Border.RenderTransform></Border>
-                <Border Width="3" Height="18" CornerRadius="1.5" Background="White" Margin="1.5,0" RenderTransformOrigin="0.5,0.5"><Border.RenderTransform><ScaleTransform/></Border.RenderTransform></Border>
-                <Border Width="3" Height="10" CornerRadius="1.5" Background="White" Margin="1.5,0" RenderTransformOrigin="0.5,0.5"><Border.RenderTransform><ScaleTransform/></Border.RenderTransform></Border>
+                <Border Width="3" Height="10" CornerRadius="1.5" Background="#0F3D30" Margin="1.5,0" RenderTransformOrigin="0.5,0.5"><Border.RenderTransform><ScaleTransform/></Border.RenderTransform></Border>
+                <Border Width="3" Height="18" CornerRadius="1.5" Background="#0F3D30" Margin="1.5,0" RenderTransformOrigin="0.5,0.5"><Border.RenderTransform><ScaleTransform/></Border.RenderTransform></Border>
+                <Border Width="3" Height="18" CornerRadius="1.5" Background="#0F3D30" Margin="1.5,0" RenderTransformOrigin="0.5,0.5"><Border.RenderTransform><ScaleTransform/></Border.RenderTransform></Border>
+                <Border Width="3" Height="10" CornerRadius="1.5" Background="#0F3D30" Margin="1.5,0" RenderTransformOrigin="0.5,0.5"><Border.RenderTransform><ScaleTransform/></Border.RenderTransform></Border>
             </StackPanel>
         </Grid>
     </Viewbox>

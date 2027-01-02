@@ -13,7 +13,10 @@ public sealed class SubscriptionOptions
     public const string DefaultClaudeModel = "opus";
 
     public string ClaudeModel { get; init; } = DefaultClaudeModel;
-    public string ClaudeEffort { get; init; } = "low";
+    // How hard the model thinks. Low answers soonest, which suits commands and quick questions.
+    public string UsualEffort { get; init; } = "low";
+    // For explanations on the board, where a better example is worth a few seconds.
+    public string CarefulEffort { get; init; } = "medium";
 
     // Blank means "use whichever model Codex picks by default".
     public string CodexModel { get; init; } = "";

@@ -32,12 +32,20 @@ internal sealed class StreamingSpeech(Func<IAsyncEnumerable<string>, Task> speak
         }
     }
 
-    public async Task FinishAsync(string completeText)
+    // The last sentence has no space after it, and would otherwise wait for the end of the reply.
+    public void SayRest(string completeText)
     {
+        Update(completeText);
         if (spokenLength < completeText.Length)
         {
             Say(completeText[spokenLength..]);
+            spokenLength = completeText.Length;
         }
+    }
+
+    public async Task FinishAsync(string completeText)
+    {
+        SayRest(completeText);
 
         sentences.Writer.TryComplete();
         if (speakingTask is not null)
@@ -69,6 +77,9 @@ internal sealed class StreamingSpeech(Func<IAsyncEnumerable<string>, Task> speak
             Say(sentence);
         }
     }
+
+    // Something to say before the answer, even when something else was said already.
+    public void SayBeforeAnswer(string sentence) => Say(sentence);
 
     // Ends playback cleanly when the turn fails partway through.
     public void Abandon() => sentences.Writer.TryComplete();

@@ -16,19 +16,22 @@ public sealed class DesktopStateService : IDesktopStateService
     private readonly IMediaSessionService mediaSessionService;
     private readonly ISystemControlService systemControlService;
     private readonly IUiAutomationService uiAutomationService;
+    private readonly ILightService? lightService;
 
     public DesktopStateService(
         IWindowInventoryService windowInventoryService,
         IInstalledAppCatalogService installedAppCatalogService,
         IMediaSessionService mediaSessionService,
         ISystemControlService systemControlService,
-        IUiAutomationService uiAutomationService)
+        IUiAutomationService uiAutomationService,
+        ILightService? lightService = null)
     {
         this.windowInventoryService = windowInventoryService;
         this.installedAppCatalogService = installedAppCatalogService;
         this.mediaSessionService = mediaSessionService;
         this.systemControlService = systemControlService;
         this.uiAutomationService = uiAutomationService;
+        this.lightService = lightService;
     }
 
     public async Task<DesktopObservation> CaptureObservationAsync(
@@ -81,6 +84,8 @@ public sealed class DesktopStateService : IDesktopStateService
                 ?? activeWindowUiSummary?.KnownWorkflowStates
                 ?? [],
             BrowserPage = browserPageTask.Result,
+            HasLightsConnected = lightService?.IsConnected == true,
+            LightNames = lightService?.LightNames ?? [],
             InstalledMusicApps = await FindInstalledMusicAppsAsync(cancellationToken)
         };
     }

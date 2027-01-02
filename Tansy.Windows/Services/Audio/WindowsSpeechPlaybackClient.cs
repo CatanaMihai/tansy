@@ -12,10 +12,12 @@ public sealed class WindowsSpeechPlaybackClient : ISpeechPlaybackClient
 
     public event EventHandler? PlaybackStarted;
     public event EventHandler? PlaybackCompleted;
+    public event Action<int>? CharactersSpoken;
 
     public WindowsSpeechPlaybackClient(LocalRuntimeOptions initializedLocalRuntimeOptions)
     {
         localRuntimeOptions = initializedLocalRuntimeOptions;
+        speechSynthesizer.SpeakProgress += (_, progress) => CharactersSpoken?.Invoke(progress.CharacterPosition);
         // Windows voices take a speed from -10 to 10, where 0 is normal.
         speechSynthesizer.Rate = Math.Clamp((int)Math.Round((localRuntimeOptions.VoiceSpeed - 1) * 10), -10, 10);
 

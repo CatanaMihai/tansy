@@ -21,6 +21,7 @@ public abstract class VoiceProcessPlaybackClient : ISpeechPlaybackClient, IDispo
 
     public event EventHandler? PlaybackStarted;
     public event EventHandler? PlaybackCompleted;
+    public event Action<int>? CharactersSpoken;
 
     protected VoiceProcessPlaybackClient(bool initializedStartsAhead)
     {
@@ -48,8 +49,9 @@ public abstract class VoiceProcessPlaybackClient : ISpeechPlaybackClient, IDispo
         {
             voiceProcess = TakePreparedProcess() ?? StartVoiceProcess();
             Process activeProcess = voiceProcess;
-            Task<string> standardErrorTask = activeProcess.StandardError.ReadToEndAsync(playbackCancellation.Token);
-            Task writingTask = WriteSentencesAsync(activeProcess, sentences, playbackCancellation.Token);
+            SpokenTextTracker tracker = new(ReadSampleRate() * 2);
+            Task<string> standardErrorTask = ReadMessagesAsync(activeProcess, tracker, playbackCancellation.Token);
+            Task writingTask = WriteSentencesAsync(activeProcess, sentences, tracker, playbackCancellation.Token);
 
             BufferedWaveProvider audioQueue = new(new WaveFormat(ReadSampleRate(), 16, 1))
             {
@@ -59,11 +61,22 @@ public abstract class VoiceProcessPlaybackClient : ISpeechPlaybackClient, IDispo
             using WaveOutEvent audioOutput = new();
             audioOutput.Init(audioQueue);
 
+            long receivedByteCount = 0;
+            using System.Threading.Timer progressTimer = new(_ =>
+            {
+                long playedByteCount = Interlocked.Read(ref receivedByteCount) - audioQueue.BufferedBytes;
+                if (playedByteCount > 0)
+                {
+                    CharactersSpoken?.Invoke(tracker.CountCharacters(playedByteCount));
+                }
+            }, null, 100, 100);
+
             byte[] audioChunk = new byte[16_384];
             int chunkLength;
             while ((chunkLength = await activeProcess.StandardOutput.BaseStream.ReadAsync(audioChunk, playbackCancellation.Token)) > 0)
             {
                 audioQueue.AddSamples(audioChunk, 0, chunkLength);
+                Interlocked.Add(ref receivedByteCount, chunkLength);
                 if (!hasStartedPlaying)
                 {
                     hasStartedPlaying = true;
@@ -150,11 +163,25 @@ public abstract class VoiceProcessPlaybackClient : ISpeechPlaybackClient, IDispo
         yield return text;
     }
 
-    private static async Task WriteSentencesAsync(Process voiceProcess, IAsyncEnumerable<string> sentences, CancellationToken cancellationToken)
+    private static async Task<string> ReadMessagesAsync(Process voiceProcess, SpokenTextTracker tracker, CancellationToken cancellationToken)
+    {
+        StringBuilder messages = new();
+        while (await voiceProcess.StandardError.ReadLineAsync(cancellationToken) is { } line)
+        {
+            if (!tracker.ReadReport(line))
+            {
+                messages.AppendLine(line);
+            }
+        }
+        return messages.ToString();
+    }
+
+    private static async Task WriteSentencesAsync(Process voiceProcess, IAsyncEnumerable<string> sentences, SpokenTextTracker tracker, CancellationToken cancellationToken)
     {
         await using StreamWriter standardInput = voiceProcess.StandardInput;
         await foreach (string sentence in sentences.WithCancellation(cancellationToken))
         {
+            tracker.AddSentence(sentence.Length);
             // A line break would end the sentence early.
             await standardInput.WriteLineAsync(sentence.ReplaceLineEndings(" ").AsMemory(), cancellationToken);
             await standardInput.FlushAsync(cancellationToken);

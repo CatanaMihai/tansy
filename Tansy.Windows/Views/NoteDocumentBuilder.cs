@@ -27,6 +27,9 @@ public sealed partial class NoteDocumentBuilder(double scale)
         return document;
     }
 
+    // Formulas, code, bold and highlights for text outside a note, such as on the board.
+    public void AddText(InlineCollection target, string text) => AddInlines(target, text, highlightLeadIn: false, colourTerms: false);
+
     private static bool MarksTerms(NoteBlock block) => block switch
     {
         NoteParagraph paragraph => paragraph.Text.Contains("**", StringComparison.Ordinal),
@@ -382,33 +385,60 @@ public sealed partial class NoteDocumentBuilder(double scale)
         // The invisible joiner keeps "P(A)" on one line.
         string text = NoteMarkup.NormalizeMath(formula).Replace("(", "\u2060(");
         int position = 0;
-        foreach (Match fraction in NoteMarkup.FractionPattern().Matches(text))
+        while (MathLayout.FindNext(text, position) is { } part)
         {
-            AddScripts(target, text[position..fraction.Index], size);
-            target.Add(new InlineUIContainer(BuildFraction(fraction.Groups["top"].Value, fraction.Groups["bottom"].Value, size)) { BaselineAlignment = BaselineAlignment.Center });
-            position = fraction.Index + fraction.Length;
+            AddScripts(target, text[position..part.Index], size);
+            StackPanel built = part.Kind == MathPartKind.Root ? BuildRoot(part.Top, size) : BuildFraction(part.Top, part.Bottom, size);
+            target.Add(new InlineUIContainer(built) { BaselineAlignment = BaselineAlignment.Center });
+            position = part.Index + part.Length;
         }
         AddScripts(target, text[position..], size);
     }
 
     private static StackPanel BuildFraction(string top, string bottom, double size)
     {
-        TextBlock BuildPart(string part)
-        {
-            TextBlock text = new() { FontSize = size * 0.92, LineHeight = double.NaN, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(5, 0, 5, 0) };
-            text.SetResourceReference(TextBlock.FontFamilyProperty, "MathFont");
-            AddMath(text.Inlines, part.Trim(), size * 0.92);
-            return text;
-        }
-
         Border bar = new() { Height = Math.Max(1, Math.Round(size / 15)), Margin = new Thickness(0, 1, 0, 2) };
-        bar.SetResourceReference(Border.BackgroundProperty, "NoteHeading");
+        bar.SetBinding(Border.BackgroundProperty, TextColorOf(bar));
         StackPanel fraction = new() { Orientation = Orientation.Vertical, Margin = new Thickness(3, 3, 3, 3), VerticalAlignment = VerticalAlignment.Center };
-        fraction.Children.Add(BuildPart(top));
+        fraction.Children.Add(BuildMathPart(top, size * 0.92));
         fraction.Children.Add(bar);
-        fraction.Children.Add(BuildPart(bottom));
+        fraction.Children.Add(BuildMathPart(bottom, size * 0.92));
         return fraction;
     }
+
+    private static StackPanel BuildRoot(string content, double size)
+    {
+        double thickness = Math.Max(1, size / 15);
+        // Drawn, because the sign has to be as tall as what stands under it. The letter below it is
+        // not seen, but lets the sign be pointed at like any other symbol.
+        System.Windows.Shapes.Path sign = new()
+        {
+            Data = Geometry.Parse("M 0,6.2 L 1.6,5.4 L 4.2,10 L 8,0"),
+            Stretch = Stretch.Fill,
+            StrokeThickness = thickness,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        sign.SetBinding(System.Windows.Shapes.Shape.StrokeProperty, TextColorOf(sign));
+        TextBlock letter = new() { Text = "√", FontSize = size, Foreground = System.Windows.Media.Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center };
+        letter.SetResourceReference(TextBlock.FontFamilyProperty, "MathFont");
+        Grid signArea = new() { Width = size * 0.6, Children = { letter, sign } };
+
+        Border line = new() { BorderThickness = new Thickness(0, thickness, 0, 0), Margin = new Thickness(-thickness / 2, 0, 0, 0), Child = BuildMathPart(content, size) };
+        line.SetBinding(Border.BorderBrushProperty, TextColorOf(line));
+        return new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(1, 2, 3, 2), Children = { signArea, line } };
+    }
+
+    private static TextBlock BuildMathPart(string part, double size)
+    {
+        TextBlock text = new() { FontSize = size, LineHeight = double.NaN, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(5, 0, 5, 0) };
+        text.SetResourceReference(TextBlock.FontFamilyProperty, "MathFont");
+        AddMath(text.Inlines, part.Trim(), size);
+        return text;
+    }
+
+    // Lines in a formula have the colour of its letters.
+    private static System.Windows.Data.Binding TextColorOf(FrameworkElement element) =>
+        new() { Source = element, Path = new PropertyPath(TextElement.ForegroundProperty) };
 
     private static void AddScripts(InlineCollection target, string text, double size)
     {
@@ -447,7 +477,7 @@ public sealed partial class NoteDocumentBuilder(double scale)
     [GeneratedRegex(@"^((?:[\p{L}\p{N}][^.:!?=\n]{0,38}):)(?=\s)")]
     private static partial Regex LeadInPattern();
 
-    [GeneratedRegex(@"(?:\^|(?<![\p{L}_]{2})_(?!\p{L}{2}))(?:\{(?<long>[^{}]+)\}|(?<short>[+\-−]?(?:\d+|\p{L})))")]
+    [GeneratedRegex(@"(?:\^|(?<![A-Za-z_]{2})_(?!\p{L}{2}))(?:\{(?<long>[^{}]+)\}|(?<short>[+\-−]?(?:\d+|\p{L})))")]
     private static partial Regex ScriptPattern();
 
     [GeneratedRegex(@"(?<comment>(?<![\w'""])#[^\n]*|//[^\n]*|--\s[^\n]*)|(?<string>""[^""\n]*""|'[^'\n]*')|(?<number>\b\d+(?:\.\d+)?\b)|(?<keyword>\b(?:def|return|lambda|class|import|from|as|for|while|in|not|and|or|is|if|elif|else|try|except|finally|raise|with|yield|pass|break|continue|global|None|True|False|const|let|var|function|new|public|private|static|void|int|string|bool|true|false|null|await|async|SELECT|FROM|WHERE|JOIN|ON|GROUP|ORDER|BY|AS)\b)")]

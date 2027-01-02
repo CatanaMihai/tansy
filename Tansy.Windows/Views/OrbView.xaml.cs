@@ -6,9 +6,11 @@ using Tansy.Windows.Services.Overlay;
 
 namespace Tansy.Windows.Views;
 
-// Tansy's face: a plain orb at rest, sound bars while it listens or talks, a spinner while it works.
+// Tansy's face: a golden flower with a pointer at rest, sound bars while it listens or talks, a spinner while it works.
 public partial class OrbView : System.Windows.Controls.UserControl
 {
+    private static readonly SolidColorBrush Gold = new(System.Windows.Media.Color.FromRgb(0xFF, 0xBE, 0x2E));
+
     public static readonly DependencyProperty StateProperty = DependencyProperty.Register(
         nameof(State), typeof(OverlayVisualState), typeof(OrbView),
         new PropertyMetadata(OverlayVisualState.Standby, (orb, _) => ((OrbView)orb).ShowState()));
@@ -28,7 +30,15 @@ public partial class OrbView : System.Windows.Controls.UserControl
         bool hasSound = State is OverlayVisualState.Listening or OverlayVisualState.Responding;
         Spinner.Visibility = isWorking ? Visibility.Visible : Visibility.Collapsed;
         Bars.Visibility = hasSound ? Visibility.Visible : Visibility.Collapsed;
-        PausedBody.Visibility = State == OverlayVisualState.Hidden ? Visibility.Visible : Visibility.Collapsed;
+        Arrow.Visibility = isWorking || hasSound ? Visibility.Collapsed : Visibility.Visible;
+        if (State == OverlayVisualState.Hidden)
+        {
+            Petals.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "SwitchOff");
+        }
+        else
+        {
+            Petals.Fill = Gold;
+        }
 
         bool canAnimate = IsVisible && SystemParameters.ClientAreaAnimation;
         SpinnerTurn.BeginAnimation(RotateTransform.AngleProperty, isWorking && canAnimate

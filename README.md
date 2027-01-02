@@ -1,33 +1,102 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="72" alt="">
+  <img src="docs/images/icon.png" width="88" alt="">
 </p>
 
-<h1 align="center">Tansy for Windows</h1>
+<h1 align="center">Tansy</h1>
 
 <p align="center">
-  A voice assistant that sees your screen, explains what you are looking at and does things on your PC.<br>
-  It runs on the Claude or ChatGPT subscription you already have.
+  <b>A study companion for people who don't learn well from slides and textbooks.</b><br>
+  Ask out loud. Tansy draws the answer on a board, talks you through it and points at each part as it goes.
 </p>
+
+<p align="center">
+  <img src="docs/images/board.gif" width="820" alt="Tansy explains standard deviation on a board, drawing a graph and a table and pointing at each part as it talks about it">
+</p>
+
+<p align="center">
+  <a href="docs/videos/board.mp4">Watch it with sound</a>
+</p>
+
+Lectures often go one way: a wall of text, at one speed, with no chance to stop and ask. That works for some people. If you need to see it, hear it, try it or ask the same thing three times, Tansy is for you.
+
+- **You need to see it.** It draws graphs, tables and worked examples instead of reading you a definition.
+- **You lose your place.** It points at the exact part it is talking about.
+- **One symbol stops you.** Point at the letter and ask. Nobody is waiting and no question is too small.
+- **Reading doesn't stick.** Talk to it, practise, and come back to what you got wrong.
+- **You get interrupted.** It remembers where you stopped, even after a restart.
+
+It runs on Windows with the Claude or ChatGPT subscription you already have.
+
+## Point at what you don't understand
+
+Put your mouse on a letter in a formula, a line on a graph or a number in a table, and ask "what does this mean?" The letter lights up so you know what Tansy will explain. The answer is added to the same page, with a small example of its own.
+
+<p align="center">
+  <img src="docs/images/letter.gif" width="820" alt="The mouse points at the letter sigma in a formula, and Tansy adds an explanation of it below">
+</p>
+
+<p align="center">
+  <a href="docs/videos/letter.mp4">Watch it with sound</a>
+</p>
+
+You can draw on the board too, move things around, circle something with the pen and ask about it. Each topic gets its own page, and the pages are kept.
+
+## Learn by doing, one step at a time
+
+It works outside the board too. Ask about the code, app or page in front of you, and the arrow points at each part on your own screen while Tansy explains it.
+
+- **Learning an app:** "How do I make a chart from this?" Tansy shows you where to click, one step at a time, and waits for you.
+- **Learning to code:** "Help me write a function that counts words." You do the typing. Tansy explains what each line has to do, shows its shape with gaps to fill in, and checks what you wrote.
+
+A small card lists the steps. Click **Next step** when you are done, or **I'm stuck** for a simpler explanation and a bigger hint. Before moving on, Tansy looks at your screen to see whether the step worked.
+
+Tansy writes code only if you ask, as in "write it for me". That is most exact in VS Code and Cursor. In other editors it finds the line by sight, so check where it landed. <kbd>Ctrl</kbd> + <kbd>Z</kbd> takes a piece out again.
+
+## Find out what you really know
+
+Ask for a quiz on a topic, a file or the page you are reading. Click your answers and see your results by topic. Then practise only what you missed, and take a new quiz that shows whether you improved.
+
+<p align="center">
+  <img src="docs/images/quiz.gif" width="820" alt="Answering a quiz, seeing the results by topic, practising the weak topic and doing better in a second quiz">
+</p>
+
+<p align="center">
+  <a href="docs/videos/quiz.mp4">Watch the whole quiz</a>
+</p>
+
+What you get wrong comes back a few days later, so it doesn't fade.
+
+## Things to say
+
+Say "Tansy", or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>, and ask:
+
+| When | Say |
+|---|---|
+| Something makes no sense | "Explain this." It looks at the text you selected, then what your mouse is on, then the window you are using. |
+| You want to see it | "Explain it on the board, with an example." |
+| You are learning an app | "Show me how to do this, step by step." |
+| You are coding | "What does this error mean?" or "Help me write this, step by step." |
+| You want it slower | "Explain that again, more simply." |
+| You are stuck on a problem | "Can you check my working?" It points to the first line that goes wrong. |
+| You want to practise | "Make me a quiz on chapter 4", or "quiz me out loud". |
+| You need notes | "Make study notes from this page." |
+| You can't find something | "Find my notes on the French Revolution." One search covers your files, notes, board and open pages. |
+| You come back later | "Where were we?" |
+
+It can also look things up, and do things on your PC: "open Edge", "pause the music", "dim the lights to 30 percent". Other apps get quieter while it listens and talks.
+
+You can say it in one breath: "Tansy, pause the music". It answers one request and waits to be called again, unless it asked you something. Say the wake word while it talks to ask something else, or "Tansy, stop" to end it. For a back-and-forth, say "conversation mode" and then "stop" when you are done.
+
+A small golden flower follows your mouse and shows when Tansy is listening, thinking or talking.
+
+The board, quizzes and everything it remembers need a Claude or ChatGPT subscription.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-    <img src="docs/images/home-light.png" width="820" alt="A conversation with Tansy about a statistics question">
+    <img src="docs/images/home-light.png" width="820" alt="A conversation with Tansy about standard deviation">
   </picture>
 </p>
-
-Say "Tansy", or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>, and ask:
-
-- "Explain this." It looks at the text you selected, then what your mouse is on, then the window you are using.
-- "Make study notes from this page."
-- "Quiz me on what I'm reading."
-- "Skip to halfway through the song", "open Edge", "minimise everything".
-- "What's the weather tonight?" It looks things up in the background and tells you. It only opens a browser when you ask it to.
-- "My statistics exam is on 12 May." It gets to know you as you talk, so "what's the weather on Friday?" means where you live. Settings shows everything it remembers.
-
-You can say it in one breath: "Tansy, pause the music". Other apps get quieter while it listens and talks, then go back to how they were. It answers one request and waits to be called again, unless it asked you something. Say the wake word while it talks to ask something else, or "Tansy, stop" to end it. For a back-and-forth, say "conversation mode" and then "stop" when you are done.
-
-A small orb follows your mouse and shows when Tansy is listening, thinking or pointing at something.
 
 ## Notes you can read
 
@@ -36,26 +105,11 @@ Ask for notes and they appear beside your work, with headings, formulas, key ide
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/notes-dark.png">
-    <img src="docs/images/notes-light.png" width="820" alt="The Notes screen showing a note on Bayes' theorem">
+    <img src="docs/images/notes-light.png" width="820" alt="The Notes screen showing a note on standard deviation">
   </picture>
 </p>
 
-<table>
-  <tr>
-    <td width="36%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/note-dark.png">
-        <img src="docs/images/note-light.png" alt="A note in its own small window">
-      </picture>
-    </td>
-    <td width="64%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">
-        <img src="docs/images/settings-light.png" alt="The Settings screen">
-      </picture>
-    </td>
-  </tr>
-</table>
+The Activity screen lists what is waiting to be reviewed and everything Tansy did on your computer. Many of those actions can be undone there, or by saying "undo that", until Tansy restarts.
 
 ## Set it up
 
@@ -106,16 +160,26 @@ Tansy speaks with the Windows voice unless you add another. Kokoro sounds the mo
 
 [Piper](https://github.com/rhasspy/piper/releases) is also supported.
 
+### Govee lights (optional)
+
+1. In the Govee Home app, open Profile, Settings, then Apply for API Key. Govee emails you a free key.
+2. Paste it under Lights in Settings and choose Connect.
+
+This works with a Claude or ChatGPT subscription, not with the local or API key modes.
+
 ## What leaves your PC
 
-- **Stays on your PC:** the wake word, speech recognition, the Kokoro, Piper and Windows voices, your notes and what Tansy remembers. The last two are in `%LOCALAPPDATA%\Tansy`.
-- **Goes to Claude or ChatGPT when you ask something:** your request, relevant memory, a picture of your screen, and text from the window you are using.
+- **Stays on your PC:** the wake word, speech recognition, the Kokoro, Piper and Windows voices, your notes, drawings, quizzes, review list, unfinished tasks, activity list and what Tansy remembers. Everything Tansy saves about you is in `%LOCALAPPDATA%\Tansy`.
+- **Goes to Claude or ChatGPT when you ask something:** your request, relevant memory, a picture of your screen, and text from the window you are using. That includes the board when it is open, your recent quiz results, review list, unfinished tasks and Tansy's recent actions. When you ask for something of yours, it also includes the search results and the text of the file it reads.
+- **Goes to Govee, if you connect your lights:** your key and what to change. The key is kept encrypted for your Windows account in `%LOCALAPPDATA%\Tansy`. Claude or ChatGPT gets the names of your lights, never the key.
 - **Your sign-in:** Tansy starts the official Claude Code or Codex program and never reads its login details.
 
 Requests count towards your plan's usual limits. Subscription mode is for personal use on your own PC. Anthropic does not allow products to offer Claude subscription login to other people.
 
 ## Good to know
 
+- Tansy can be wrong. Check anything important against your course material, and follow your school's rules on using AI.
+- A full explanation on the board takes 20 to 30 seconds to begin with ChatGPT and up to a minute with Claude, because Tansy works out how to show it first. The videos here have that wait shortened, and everything in them is made up for the demo.
 - Tansy can control your PC, so watch what it does. It asks before actions such as closing unsaved work, but it can still make mistakes.
 - Clicking inside web pages and some apps is not fully reliable yet. See the [known issues](KNOWN_ISSUES_WINDOWS.md).
 - Speech recognition is set up for English.

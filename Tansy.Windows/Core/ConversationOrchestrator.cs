@@ -7,10 +7,14 @@ using Tansy.Windows.Contracts;
 using Tansy.Windows.Infrastructure;
 using Tansy.Windows.Models;
 using Tansy.Windows.Models.Assistant;
+using Tansy.Windows.Models.Board;
 using Tansy.Windows.Models.Desktop;
 using Tansy.Windows.Models.Memory;
 using Tansy.Windows.Services.Overlay;
 using Tansy.Windows.Services.Desktop;
+using Tansy.Windows.Models.Progress;
+using Tansy.Windows.Services.Progress;
+using Tansy.Windows.Services.Board;
 using NoteOverlay = Tansy.Windows.Services.Overlay.NoteOverlayService;
 
 namespace Tansy.Windows.Core;
@@ -38,6 +42,10 @@ public sealed class ConversationOrchestrator
     private readonly SemaphoreSlim interactionLock = new(1, 1);
     private readonly SemaphoreSlim confirmationSemaphore = new(0, 1);
     private NoteOverlay? noteOverlayService;
+    private readonly BoardService? board;
+    private readonly AssistantProgress? progress;
+    private BoardNarration? currentNarration;
+    private bool isArrowWaiting;
     private readonly Channel<QueuedTask> taskQueue = Channel.CreateBounded<QueuedTask>(
         new BoundedChannelOptions(10) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
     private readonly List<string> queuedInputLabels = [];
@@ -63,6 +71,9 @@ public sealed class ConversationOrchestrator
     private static readonly TimeSpan PatienceInConversation = TimeSpan.FromSeconds(25);
     private static readonly TimeSpan LongestRequest = TimeSpan.FromSeconds(40);
     private const int MaximumNoiseOnlyTurns = 2;
+
+    // After a restart within this time, Tansy still knows what was being talked about.
+    private static readonly TimeSpan LongestPauseInConversation = TimeSpan.FromHours(12);
     private readonly IWakeWordService? wakeWordService;
     private readonly AssistantInteractionOptions interactionOptions;
     private readonly SemaphoreSlim takingOverLock = new(1, 1);
@@ -165,8 +176,12 @@ public sealed class ConversationOrchestrator
         AssistantInteractionOptions initializedInteractionOptions,
         string configuredWorkerBaseUrl,
         string workerConfigSourceDescription,
-        NoteOverlay? initializedNoteOverlayService = null)
+        NoteOverlay? initializedNoteOverlayService = null,
+        BoardService? initializedBoard = null,
+        AssistantProgress? initializedProgress = null)
     {
+        progress = initializedProgress;
+        board = initializedBoard;
         noteOverlayService = initializedNoteOverlayService;
         desktopPlanningClient = initializedDesktopPlanningClient;
         chatClient = initializedChatClient;
@@ -193,6 +208,10 @@ public sealed class ConversationOrchestrator
         WorkerConfigSourceDescription = workerConfigSourceDescription;
 
         assistantMemorySnapshot = memoryStore.Load();
+        if (DateTimeOffset.Now - assistantMemorySnapshot.LastTalkedAt < LongestPauseInConversation)
+        {
+            conversationHistory.AddRange(assistantMemorySnapshot.RecentConversation);
+        }
 
         transcriptionProvider.PartialTranscriptUpdated += HandlePartialTranscriptUpdated;
         globalPushToTalkService.PushToTalkPressed += HandlePushToTalkPressed;
@@ -320,6 +339,9 @@ public sealed class ConversationOrchestrator
 
     public void ClearSessionMemory()
     {
+        // It would otherwise be saved again after the next turn.
+        conversationHistory.Clear();
+        progress?.UnfinishedTasks.Clear();
         memoryStore.ClearSession();
         assistantMemorySnapshot = memoryStore.Load();
         StatusHeadline = "Session memory cleared.";
@@ -329,6 +351,9 @@ public sealed class ConversationOrchestrator
 
     public void ClearLongTermMemory()
     {
+        progress?.Reviews.Clear();
+        progress?.Quizzes.Clear();
+        progress?.Actions.Clear();
         memoryStore.ClearLongTermMemory();
         assistantMemorySnapshot = memoryStore.Load();
         StatusHeadline = "Long-term memory cleared.";
@@ -383,9 +408,42 @@ public sealed class ConversationOrchestrator
             return;
         }
 
+        await QueueTypedInputAsync(text);
+    }
+
+    // For a button that should not have to wait until Tansy has finished talking.
+    public async Task InterruptAndAskAsync(string text)
+    {
+        await takingOverLock.WaitAsync();
+        try
+        {
+            await TakeOverAsync();
+        }
+        finally
+        {
+            takingOverLock.Release();
+        }
+        await SubmitTypedInputAsync(text);
+    }
+
+    public bool CanMakeQuizzes => usesSubscriptionPlanner;
+
+    // For buttons that need to know when the request is over. Returns what Tansy said.
+    public async Task<string> AskAndWaitAsync(string text)
+    {
+        StreamingResponseText = "";
+        QueuedTask task = await QueueTypedInputAsync(text);
+        await task.Completion.Task;
+        return VoiceState == CompanionVoiceState.Error ? "" : StreamingResponseText;
+    }
+
+    private async Task<QueuedTask> QueueTypedInputAsync(string text)
+    {
+        QueuedTask task = new() { Input = text, InputMode = "typed", Confidence = 1.0 };
         queuedInputLabels.Add(text);
         QueueChanged?.Invoke(this, EventArgs.Empty);
-        await taskQueue.Writer.WriteAsync(new QueuedTask { Input = text, InputMode = "typed", Confidence = 1.0 });
+        await taskQueue.Writer.WriteAsync(task);
+        return task;
     }
 
     private async Task ProcessQueueAsync(CancellationToken cancellationToken)
@@ -394,13 +452,21 @@ public sealed class ConversationOrchestrator
         {
             if (cancellationToken.IsCancellationRequested)
             {
+                task.Completion.TrySetResult();
                 break;
             }
 
             queuedInputLabels.Remove(task.Input);
             QueueChanged?.Invoke(this, EventArgs.Empty);
 
-            await ExecuteTypedTurnAsync(task.Input, cancellationToken);
+            try
+            {
+                await ExecuteTypedTurnAsync(task.Input, cancellationToken);
+            }
+            finally
+            {
+                task.Completion.TrySetResult();
+            }
         }
     }
 
@@ -673,14 +739,21 @@ public sealed class ConversationOrchestrator
         Task<IReadOnlyList<CompanionScreenCapture>> screenCapturesTask,
         CancellationToken cancellationToken)
     {
-        StreamingSpeech streamingSpeech = new(sentences => SpeakSentencesSafelyAsync(sentences, cancellationToken));
+        BoardNarration? narration = board is null ? null : new BoardNarration(board.BeginDrawing(), overlayPointerService, cancellationToken);
+        StreamingSpeech streamingSpeech = new(sentences => SpeakSentencesSafelyAsync(narration?.PaceAsync(sentences, cancellationToken) ?? sentences, cancellationToken));
         currentStreamingSpeech = streamingSpeech;
+        currentNarration = narration;
+        isArrowWaiting = false;
+        void FollowVoice(int spokenLength) => narration?.FollowVoice(spokenLength);
+        speechPlaybackClient.CharactersSpoken += FollowVoice;
         try
         {
             await AnswerRequestAsync(speechUnderstandingResult, screenCapturesTask, streamingSpeech, cancellationToken);
         }
         finally
         {
+            speechPlaybackClient.CharactersSpoken -= FollowVoice;
+            narration?.Complete();
             streamingSpeech.Abandon();
         }
     }
@@ -778,6 +851,7 @@ public sealed class ConversationOrchestrator
                 : null;
             LogTiming("read the window in use");
             DesktopObservation planningObservation = CreatePlanningObservation(observation, contextWindowSnapshot.SelectedScreenCaptures, reading);
+            currentNarration?.UseScreens([.. screenCaptures, .. new[] { reading?.CloseUp }.OfType<CompanionScreenCapture>()]);
             planResponse = await desktopPlanningClient.PlanActionsAsync(
                 new DesktopPlanningRequest
                 {
@@ -798,30 +872,11 @@ public sealed class ConversationOrchestrator
                     RuntimeCapabilityProfile = runtimeCapabilityProfile,
                     Model = SelectedModel,
                     IsConversation = isConversationMode,
+                    Board = await DescribeBoardAsync(),
+                    ProgressSummary = DescribeProgress(),
                     PlannerMode = "fast_planner"
                 },
-                onNarrationUpdate: update =>
-                {
-                    if (update.IsSearchingWeb)
-                    {
-                        streamingSpeech.SayWhileWaiting("Let me look that up.");
-                        return;
-                    }
-
-                    if (VoiceState != CompanionVoiceState.Responding)
-                    {
-                        LogTiming("first words of the answer");
-                    }
-
-                    VoiceState = CompanionVoiceState.Responding;
-                    StreamingResponseText = update.FullText;
-                    if (update.CanBeSpokenNow)
-                    {
-                        streamingSpeech.Update(update.FullText);
-                    }
-
-                    NotifyStateChanged();
-                },
+                onNarrationUpdate: update => HandleNarration(update, streamingSpeech),
                 cancellationToken);
         }
 
@@ -884,9 +939,9 @@ public sealed class ConversationOrchestrator
                 await overlayPointerService.ShowExecutingAsync(cancellationToken);
             }
 
-            if (planResponse.NeedsAnotherLook)
+            if (planResponse.NeedsAnotherLook || planResponse.Plan.Actions.Any(IsFindingSomething))
             {
-                streamingSpeech.SayWhileWaiting(planResponse.SpokenResponse);
+                SayWhileWorking(planResponse, streamingSpeech);
             }
 
             DesktopExecutionResult executionResult = await desktopActionExecutor.ExecutePlanAsync(
@@ -929,6 +984,7 @@ public sealed class ConversationOrchestrator
                 NeedsRepair = executionResult.NeedsRepair || !wasVerified,
                 VerificationSummary = verificationSummary,
                 CompletedActionSummaries = executionResult.CompletedActionSummaries,
+                Findings = executionResult.Findings,
                 CurrentTargetApp = executionResult.CurrentTargetApp,
                 CurrentWorkflowName = executionResult.CurrentWorkflowName,
                 CurrentUiTarget = executionResult.CurrentUiTarget
@@ -936,7 +992,7 @@ public sealed class ConversationOrchestrator
             LastVerificationSummary = verificationSummary;
 
             bool wasRepaired = !executionResult.WasSuccessful && executionResult.NeedsRepair;
-            if (usesSubscriptionPlanner && !intentGateDecision.ShouldSkipAnthropic && (planResponse.NeedsAnotherLook || wasRepaired))
+            if (usesSubscriptionPlanner && !intentGateDecision.ShouldSkipAnthropic && (planResponse.NeedsAnotherLook || wasRepaired || executionResult.Findings.Length > 0))
             {
                 wasRepaired = true;
                 (planResponse, executionResult) = await ContinueTaskAsync(
@@ -999,7 +1055,8 @@ public sealed class ConversationOrchestrator
             ? PointInstructionParser.Parse(planResponse.PointInstruction)
             : PointInstructionParser.Parse(spokenResponse);
 
-        if (string.IsNullOrWhiteSpace(pointInstruction.SpokenText))
+        // A separate instruction never holds words to say, even when it could not be read.
+        if (planResponse.PointInstruction is not null || string.IsNullOrWhiteSpace(pointInstruction.SpokenText))
         {
             pointInstruction = new PointInstruction
             {
@@ -1022,6 +1079,66 @@ public sealed class ConversationOrchestrator
             planResponse,
             pointInstruction,
             streamingSpeech);
+    }
+
+    // Says and draws an answer while the rest of it is still arriving.
+    private void HandleNarration(ChatStreamUpdate update, StreamingSpeech streamingSpeech)
+    {
+        if (update.Board is not null)
+        {
+            currentNarration?.Draw(update.Board);
+            return;
+        }
+
+        if (update.IsSearchingWeb)
+        {
+            streamingSpeech.SayWhileWaiting("Let me look that up.");
+            return;
+        }
+
+        if (update.IsThinkingLonger)
+        {
+            const string thinkingWords = "Give me a moment, I'm working out a good way to show you.";
+            if (!streamingSpeech.HasStarted)
+            {
+                currentNarration?.AddLeadIn(thinkingWords);
+                streamingSpeech.SayWhileWaiting(thinkingWords);
+            }
+            return;
+        }
+
+        if (VoiceState != CompanionVoiceState.Responding)
+        {
+            LogTiming("first words of the answer");
+        }
+
+        VoiceState = CompanionVoiceState.Responding;
+        StreamingResponseText = update.FullText;
+        if (update.CanBeSpokenNow)
+        {
+            currentNarration?.UsePointers(update.Pointers);
+            if (update.HasAllWords)
+            {
+                streamingSpeech.SayRest(update.FullText);
+            }
+            else
+            {
+                streamingSpeech.Update(update.FullText);
+            }
+        }
+
+        NotifyStateChanged();
+    }
+
+    // Once is enough while clicking through something, but each piece of code comes with its own words.
+    private void SayWhileWorking(AssistantPlanResponse planResponse, StreamingSpeech streamingSpeech)
+    {
+        bool writesCode = planResponse.Plan.Actions.Any(action => action.ActionType == DesktopActionType.write_code);
+        if (!string.IsNullOrWhiteSpace(planResponse.SpokenResponse) && (writesCode || !streamingSpeech.HasStarted))
+        {
+            currentNarration?.AddLeadIn(planResponse.SpokenResponse.Trim());
+            streamingSpeech.SayBeforeAnswer(planResponse.SpokenResponse);
+        }
     }
 
     private async Task HandleLowConfidenceTranscriptAsync(
@@ -1081,6 +1198,7 @@ public sealed class ConversationOrchestrator
         if (currentStreamingSpeech is not null)
         {
             await currentStreamingSpeech.PauseAsync();
+            currentNarration?.ForgetLeadIn();
         }
 
         await SpeakSafelyAsync(confirmationPrompt, cancellationToken);
@@ -1189,6 +1307,8 @@ public sealed class ConversationOrchestrator
 
     private void UpdateRememberedFacts(AssistantPlanResponse planResponse)
     {
+        progress?.Apply(planResponse.Progress);
+
         const int MaximumRememberedFacts = 100;
         LongTermMemory longTermMemory = assistantMemorySnapshot.LongTermMemory;
         longTermMemory.RememberedFacts = longTermMemory.RememberedFacts
@@ -1213,15 +1333,38 @@ public sealed class ConversationOrchestrator
         // Pages and apps need a moment to show the result of a click.
         TimeSpan settlingTime = TimeSpan.FromMilliseconds(1300);
         List<string> stepsSoFar = [];
+        // The same steps without what was found, which can be a whole document.
+        List<string> attemptedSteps = [];
+        string taskTitle = string.IsNullOrWhiteSpace(planResponse.InterpretedUserGoal)
+            ? speechUnderstandingResult.RawTranscript
+            : planResponse.InterpretedUserGoal;
 
         for (int look = 1; look <= MaximumLooks; look += 1)
         {
             string attemptedActions = string.Join(", then ", planResponse.Plan.Actions.Select(DescribeAction));
+            attemptedSteps.Add(executionResult.WasSuccessful ? attemptedActions : $"{attemptedActions} (failed)");
             stepsSoFar.Add(executionResult.WasSuccessful
                 ? $"{stepsSoFar.Count + 1}. {attemptedActions}"
                 : $"{stepsSoFar.Count + 1}. {attemptedActions}. This failed: {executionResult.FailureReason ?? executionResult.VerificationSummary}");
+            if (executionResult.Findings.Length > 0)
+            {
+                stepsSoFar[^1] += $"{Environment.NewLine}{executionResult.Findings}";
+            }
+
+            if (executionResult.WasSuccessful && planResponse.Plan.Actions.Any(action => action.ActionType == DesktopActionType.write_code))
+            {
+                // Without this, "what's next?" seems unanswered and the next step gets explained as well.
+                stepsSoFar[^1] += $"{Environment.NewLine}That is the step they asked for. If it looks right on the screen, explain those new lines now and stop. Leave guide null, and do not describe the next step.";
+            }
+
             bool isLastLook = look == MaximumLooks;
-            await Task.Delay(settlingTime, cancellationToken);
+            bool hasOnlySearched = planResponse.Plan.Actions.All(IsFindingSomething);
+            if (!hasOnlySearched)
+            {
+                // Stays on the list if this is interrupted, even by a restart.
+                progress?.UnfinishedTasks.Save(new UnfinishedTask { Title = taskTitle, Done = string.Join("; ", attemptedSteps), Next = "Look at the screen and carry on from there." });
+                await Task.Delay(settlingTime, cancellationToken);
+            }
 
             IReadOnlyList<CompanionScreenCapture> screenCaptures = await screenCaptureService.CaptureAllScreensAsync(cancellationToken);
             DesktopObservation observation = await desktopStateService.CaptureObservationAsync(
@@ -1241,6 +1384,8 @@ public sealed class ConversationOrchestrator
             StatusHeadline = "Checking how that went...";
             NotifyStateChanged();
 
+            ReadingContext reading = await readingContextService.CaptureAsync(observation, cancellationToken);
+            currentNarration?.UseScreens([.. screenCaptures, .. new[] { reading.CloseUp }.OfType<CompanionScreenCapture>()]);
             AssistantPlanResponse nextPlanResponse = await desktopPlanningClient.PlanActionsAsync(
                 new DesktopPlanningRequest
                 {
@@ -1256,8 +1401,10 @@ public sealed class ConversationOrchestrator
                     Observation = CreatePlanningObservation(
                         observation,
                         screenCaptures,
-                        await readingContextService.CaptureAsync(observation, cancellationToken)),
+                        reading),
                     IsConversation = isConversationMode,
+                    Board = await DescribeBoardAsync(),
+                    ProgressSummary = DescribeProgress(),
                     StepsSoFar = string.Join(Environment.NewLine, stepsSoFar)
                         + (isLastLook ? Environment.NewLine + "There are no steps left. Use no actions, and say honestly how far you got." : ""),
                     ConversationHistory = contextWindowSnapshot.ConversationHistory,
@@ -1268,7 +1415,7 @@ public sealed class ConversationOrchestrator
                     Model = SelectedModel,
                     PlannerMode = "fast_planner"
                 },
-                _ => { },
+                update => HandleNarration(update, streamingSpeech),
                 cancellationToken);
             UpdateRememberedFacts(nextPlanResponse);
             planResponse = nextPlanResponse;
@@ -1276,18 +1423,23 @@ public sealed class ConversationOrchestrator
 
             if (isLastLook || planResponse.Plan.Actions.Count == 0)
             {
+                if (!isLastLook)
+                {
+                    progress?.UnfinishedTasks.Finish(taskTitle);
+                }
                 return (planResponse, BuildContinuedResult(planResponse.SpokenResponse, true, "checked the screen after acting."));
             }
 
             if (ShouldRequireConfirmation(planResponse, speechUnderstandingResult)
                 && !await RequestConfirmationAsync(planResponse, speechUnderstandingResult.Confidence, cancellationToken))
             {
+                progress?.UnfinishedTasks.Finish(taskTitle);
                 return (planResponse, BuildContinuedResult("Okay, I won't.", false, "user cancelled the next step."));
             }
 
-            if (planResponse.NeedsAnotherLook)
+            if (planResponse.NeedsAnotherLook || planResponse.Plan.Actions.Any(IsFindingSomething))
             {
-                streamingSpeech.SayWhileWaiting(planResponse.SpokenResponse);
+                SayWhileWorking(planResponse, streamingSpeech);
             }
 
             SetCurrentExecutionTarget(planResponse.Plan);
@@ -1304,8 +1456,23 @@ public sealed class ConversationOrchestrator
             AppendExecutionTraceRange(executionResult.CompletedActionSummaries);
             UpdateCurrentInteractionState(executionResult, planResponse.Plan);
 
-            if (executionResult.WasSuccessful && !planResponse.NeedsAnotherLook)
+            if (executionResult.WasSuccessful && !planResponse.NeedsAnotherLook && executionResult.Findings.Length == 0)
             {
+                await Task.Delay(settlingTime, cancellationToken);
+                DesktopObservation finalObservation = await desktopStateService.CaptureObservationAsync(
+                    speechUnderstandingResult.LikelyMentionedApps,
+                    screenCaptures,
+                    planningTaskMemory,
+                    executionResult.SpokenOutcome,
+                    cancellationToken);
+                (bool wasVerified, string verificationSummary) = VerifyExecution(planResponse.Plan, finalObservation, executionResult);
+                if (!wasVerified)
+                {
+                    executionResult = BuildContinuedResult(executionResult.SpokenOutcome, false, verificationSummary);
+                    continue;
+                }
+
+                progress?.UnfinishedTasks.Finish(taskTitle);
                 return (planResponse, BuildContinuedResult(planResponse.SpokenResponse, true, executionResult.VerificationSummary));
             }
         }
@@ -1313,6 +1480,35 @@ public sealed class ConversationOrchestrator
         // The last look always returns above.
         throw new InvalidOperationException("The task ended without a final reply.");
     }
+
+    private static bool IsFindingSomething(DesktopAction action) =>
+        action.ActionType is DesktopActionType.search_my_things or DesktopActionType.read_file;
+
+    private string DescribeProgress() => usesSubscriptionPlanner ? progress?.Describe() ?? "" : "";
+
+    // For the Undo buttons in the activity list. Returns what went wrong, or null.
+    public async Task<string?> UndoPastActionAsync(int historyId)
+    {
+        try
+        {
+            IReadOnlyList<CompanionScreenCapture> screenCaptures = await screenCaptureService.CaptureAllScreensAsync(CancellationToken.None);
+            DesktopObservation observation = await desktopStateService.CaptureObservationAsync(
+                [], screenCaptures, assistantMemorySnapshot.CurrentTaskMemory, lastExecutionSummary, CancellationToken.None);
+            DesktopExecutionResult result = await desktopActionExecutor.ExecutePlanAsync(
+                new DesktopActionPlan { Actions = [new DesktopAction { ActionType = DesktopActionType.undo_action, HistoryId = historyId }] },
+                observation,
+                CancellationToken.None);
+            return result.WasSuccessful ? null : result.FailureReason ?? "That could not be undone.";
+        }
+        catch (Exception exception)
+        {
+            TansyWindowsLogger.LogException("ConversationOrchestrator.UndoPastActionAsync", exception);
+            return "That could not be undone.";
+        }
+    }
+
+    private Task<BoardContext?> DescribeBoardAsync() =>
+        usesSubscriptionPlanner && board is not null ? board.DescribeAsync() : Task.FromResult<BoardContext?>(null);
 
     private static DesktopExecutionResult BuildContinuedResult(string spokenOutcome, bool wasSuccessful, string verificationSummary) => new()
     {
@@ -1327,7 +1523,7 @@ public sealed class ConversationOrchestrator
         string position = action.CoordinateX is null ? "" : $"at {action.CoordinateX:0},{action.CoordinateY:0}";
         string keys = string.Join("+", action.Keys ?? []);
         return Regex.Replace(
-            $"{action.ActionType} {action.Target?.AppName} {action.Target?.ElementName} {position} {action.Query} {action.Text} {action.Url} {keys}",
+            $"{action.ActionType} {action.Target?.AppName} {action.Target?.ElementName} {position} {action.Query} {action.Text} {action.Url} {keys} {action.Light} {action.HistoryId}",
             @"\s+",
             " ").Trim();
     }
@@ -1481,7 +1677,11 @@ public sealed class ConversationOrchestrator
         AppendExecutionTrace($"verification: {verificationSummary}");
         NotifyStateChanged();
 
-        await overlayPointerService.ShowResponseTextAsync(spokenResponse, cancellationToken);
+        // The words next to the cursor would cover what it is pointing at on the board.
+        if (currentNarration?.HasPointers != true)
+        {
+            await overlayPointerService.ShowResponseTextAsync(spokenResponse, cancellationToken);
+        }
         if (pointInstruction?.HasCoordinate == true)
         {
             await overlayPointerService.PointToAsync(pointInstruction, screenCaptures, cancellationToken);
@@ -1491,6 +1691,13 @@ public sealed class ConversationOrchestrator
         {
             noteOverlayService?.ShowNote(planResponse.NoteTitle, planResponse.NoteContent);
         }
+
+        // Most of it is usually there already, drawn while the reply was arriving.
+        if (planResponse?.Board is not null && wasSuccessful)
+        {
+            currentNarration?.Draw(planResponse.Board);
+        }
+        currentNarration?.Complete();
 
         if (streamingSpeech?.HasStarted == true)
         {
@@ -1510,16 +1717,22 @@ public sealed class ConversationOrchestrator
             noteOverlayService?.ShowNote("Tansy", spokenResponse);
         }
 
-        UpdateMemory(speechUnderstandingResult, spokenResponse, wasSuccessful, desktopActionPlan, screenCaptures, verificationSummary);
         // Keeping the corrected request stops a misheard word from confusing later turns.
         string understoodRequest = usesSubscriptionPlanner ? planResponse?.InterpretedUserGoal ?? "" : "";
         AddToHistory(
             string.IsNullOrWhiteSpace(understoodRequest) ? speechUnderstandingResult.NormalizedTranscript : understoodRequest,
             spokenResponse);
+        UpdateMemory(speechUnderstandingResult, spokenResponse, wasSuccessful, desktopActionPlan, screenCaptures, verificationSummary);
         LogActivity(spokenResponse, wasSuccessful);
 
         VoiceState = CompanionVoiceState.Idle;
-        if (hasStarted)
+        // During a guide the arrow stays where the next click belongs.
+        isArrowWaiting = progress?.Guide.Current is not null && (currentNarration?.EndsOnScreen == true || pointInstruction?.HasCoordinate == true);
+        if (isArrowWaiting)
+        {
+            await overlayPointerService.WaitAtTargetAsync(cancellationToken);
+        }
+        else if (hasStarted)
         {
             await overlayPointerService.ShowStandbyAsync(cancellationToken);
         }
@@ -1601,6 +1814,8 @@ public sealed class ConversationOrchestrator
             CurrentTaskMemory = taskMemory,
             LongTermMemory = assistantMemorySnapshot.LongTermMemory,
             SessionTurns = updatedTurns,
+            RecentConversation = conversationHistory.ToList(),
+            LastTalkedAt = DateTimeOffset.Now,
             ArchivedTaskSummaries = UpdateArchivedTaskSummaries(
                 assistantMemorySnapshot.ArchivedTaskSummaries,
                 previousTaskSummary,
@@ -1750,6 +1965,21 @@ public sealed class ConversationOrchestrator
                     break;
                 case DesktopActionType.scroll_surface:
                     verificationNotes.Add("the visible surface received a scroll action.");
+                    break;
+                // A window can ask about unsaved work instead of closing.
+                case DesktopActionType.close_window when desktopAction.Target?.WindowHandleHint is long closedHandle:
+                    if (refreshedObservation.OpenWindows.FirstOrDefault(window => window.Handle == new IntPtr(closedHandle)) is { } stillOpenWindow)
+                    {
+                        return (false, $"'{stillOpenWindow.Title}' is still open. It may be asking something.");
+                    }
+                    verificationNotes.Add("the window is closed.");
+                    break;
+                case DesktopActionType.minimize_window when desktopAction.Target?.WindowHandleHint is long minimizedHandle:
+                    if (refreshedObservation.OpenWindows.FirstOrDefault(window => window.Handle == new IntPtr(minimizedHandle)) is { IsMinimized: false } notMinimizedWindow)
+                    {
+                        return (false, $"'{notMinimizedWindow.Title}' is still on the screen.");
+                    }
+                    verificationNotes.Add("the window is minimized.");
                     break;
                 case DesktopActionType.set_system_volume:
                     verificationNotes.Add($"system volume is now {refreshedObservation.SystemVolume.VolumePercent}%.");
@@ -1966,6 +2196,7 @@ public sealed class ConversationOrchestrator
             DesktopActionType.click_visible_target => true,
             DesktopActionType.scroll_surface => true,
             DesktopActionType.set_system_volume => true,
+            DesktopActionType.set_light => true,
             DesktopActionType.media_play_pause => true,
             DesktopActionType.media_next => true,
             DesktopActionType.media_previous => true,
@@ -2210,7 +2441,10 @@ public sealed class ConversationOrchestrator
                 StatusDetail = $"Say \"{interactionOptions.WakeWord}\" or hold Ctrl + Alt to talk.";
                 VoiceState = CompanionVoiceState.Idle;
                 NotifyStateChanged();
-                await overlayPointerService.ShowStandbyAsync(CancellationToken.None);
+                if (!isArrowWaiting)
+                {
+                    await overlayPointerService.ShowStandbyAsync(CancellationToken.None);
+                }
             }
         }
     }
@@ -2594,7 +2828,10 @@ public sealed class ConversationOrchestrator
             TargetWindowUiSummary = observation.TargetWindowUiSummary,
             KnownWorkflowStates = observation.KnownWorkflowStates,
             BrowserPage = observation.BrowserPage,
-            Reading = reading
+            Reading = reading,
+            InstalledMusicApps = observation.InstalledMusicApps,
+            HasLightsConnected = observation.HasLightsConnected,
+            LightNames = observation.LightNames
         };
     }
 

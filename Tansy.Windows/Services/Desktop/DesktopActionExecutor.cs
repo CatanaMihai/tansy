@@ -1,9 +1,13 @@
+using System.IO;
 using Tansy.Windows.Contracts;
 using Tansy.Windows.Infrastructure;
 using Tansy.Windows.Models.Desktop;
+using Tansy.Windows.Models.Progress;
 using Tansy.Windows.Services.Desktop.Executors;
 using Tansy.Windows.Services.Desktop.Interaction;
 using Tansy.Windows.Services.Overlay;
+using Tansy.Windows.Services.Progress;
+using Tansy.Windows.Services.Search;
 
 namespace Tansy.Windows.Services.Desktop;
 
@@ -16,6 +20,9 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
     private readonly SystemSettingsExecutor systemSettings;
     private readonly IApplicationInteractionExecutor applicationInteractionExecutor;
     private readonly NoteOverlayService? noteOverlayService;
+    private readonly ILightService? lightService;
+    private readonly ActionHistory? history;
+    private readonly PersonalSearch? search;
 
     public DesktopActionExecutor(
         IMediaSessionService mediaSessionService,
@@ -24,7 +31,10 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
         IWindowInventoryService windowInventoryService,
         IUiAutomationService uiAutomationService,
         IApplicationWorkflowLibrary applicationWorkflowLibrary,
-        NoteOverlayService? noteOverlayService = null)
+        NoteOverlayService? noteOverlayService = null,
+        ILightService? lightService = null,
+        ActionHistory? history = null,
+        PersonalSearch? search = null)
     {
         windowManagement = new WindowManagementExecutor(installedAppCatalogService);
         textEntry = new TextEntryExecutor();
@@ -37,6 +47,9 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             windowInventoryService,
             textEntry);
         this.noteOverlayService = noteOverlayService;
+        this.lightService = lightService;
+        this.history = history;
+        this.search = search;
     }
 
     public async Task<DesktopExecutionResult> ExecutePlanAsync(
@@ -57,6 +70,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
 
         List<string> outcomes = [];
         List<string> completedActionSummaries = [];
+        List<string> findings = [];
 
         foreach (DesktopAction action in plan.Actions)
         {
@@ -94,6 +108,12 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
                 };
             }
 
+            history?.Record(action, currentObservation);
+            if (result.Findings.Length > 0)
+            {
+                findings.Add(result.Findings);
+            }
+
             if (RequiresDelayAfter(action))
             {
                 await Task.Delay(500, cancellationToken);
@@ -108,6 +128,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             VerificationSummary = plan.SuccessChecks.Count > 0
                 ? $"expected checks: {string.Join("; ", plan.SuccessChecks)}"
                 : "desktop actions executed.",
+            Findings = string.Join(Environment.NewLine + Environment.NewLine, findings),
             CompletedActionSummaries = completedActionSummaries
         };
     }
@@ -136,8 +157,14 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             DesktopActionType.click_visible_target => await ExecuteVisibleTarget(action, observation, cancellationToken),
             DesktopActionType.scroll_surface => browserNavigation.ScrollSurface(action, observation),
             DesktopActionType.type_text => await textEntry.TypeTextAsync(action, observation, cancellationToken),
+            DesktopActionType.write_code => await textEntry.WriteCodeAsync(action, observation, cancellationToken),
             DesktopActionType.press_keys => ExecutePressKeys(action, observation),
             DesktopActionType.set_system_volume => systemSettings.SetSystemVolume(action, observation),
+            DesktopActionType.set_light => await ExecuteSetLightAsync(action, cancellationToken),
+            DesktopActionType.search_my_things => await SearchAsync(action, observation, cancellationToken),
+            DesktopActionType.read_file => await ReadFileAsync(action, cancellationToken),
+            DesktopActionType.open_file => OpenFile(action),
+            DesktopActionType.undo_action => await UndoAsync(action, observation, cancellationToken),
             DesktopActionType.media_play_pause => await mediaControl.PlayPauseAsync(action, observation, cancellationToken),
             DesktopActionType.media_next => await mediaControl.NextTrackAsync(action, observation, cancellationToken),
             DesktopActionType.media_previous => await mediaControl.PreviousTrackAsync(action, observation, cancellationToken),
@@ -158,6 +185,129 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
                 FailureReason = "unknown action type"
             }
         };
+    }
+
+    private async Task<DesktopExecutionResult> ExecuteSetLightAsync(DesktopAction action, CancellationToken cancellationToken)
+    {
+        try
+        {
+            string outcome = lightService is null
+                ? throw new LightException("I can't control lights here.")
+                : await lightService.ChangeAsync(action.Light ?? new LightChange(), cancellationToken);
+            return new DesktopExecutionResult { WasSuccessful = true, SpokenOutcome = outcome };
+        }
+        catch (LightException exception)
+        {
+            return new DesktopExecutionResult
+            {
+                WasSuccessful = false,
+                SpokenOutcome = exception.Message,
+                FailedActionType = action.ActionType.ToString(),
+                FailureReason = exception.Message,
+                VerificationSummary = exception.Message
+            };
+        }
+    }
+
+    // ── Finding and reading the user's things ─────────────────────────
+
+    private async Task<DesktopExecutionResult> SearchAsync(DesktopAction action, DesktopObservation observation, CancellationToken cancellationToken) =>
+        search is null || string.IsNullOrWhiteSpace(action.Query)
+            ? Fail(action, "there was nothing to search for.")
+            : Find(await search.SearchAsync(action.Query, observation, cancellationToken));
+
+    private static async Task<DesktopExecutionResult> ReadFileAsync(DesktopAction action, CancellationToken cancellationToken)
+    {
+        // A long lecture is about 30,000 characters.
+        const int longestText = 60000;
+        string filePath = action.Text ?? "";
+        if (!File.Exists(filePath))
+        {
+            return Fail(action, $"there is no file at {filePath}.");
+        }
+
+        try
+        {
+            string text = await DocumentReader.ReadAsync(filePath, longestText, cancellationToken);
+            return Find(text.Length == 0
+                ? $"{filePath} has no text in it. It may be a scan, so open it and look at it instead."
+                : $"The text of {filePath}{(text.Length == longestText ? ", which goes on after this" : "")}:{Environment.NewLine}{text}");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or TimeoutException or System.Text.Json.JsonException)
+        {
+            return Fail(action, $"i couldn't read {Path.GetFileName(filePath)}: {exception.Message}");
+        }
+    }
+
+    private static DesktopExecutionResult OpenFile(DesktopAction action)
+    {
+        string filePath = action.Text ?? "";
+        if (!File.Exists(filePath) && !Directory.Exists(filePath))
+        {
+            return Fail(action, $"there is no file at {filePath}.");
+        }
+
+        // A search result is only a name, so opening one must never run a program.
+        if (File.Exists(filePath) && !SafeToOpenExtensions.Contains(Path.GetExtension(filePath)))
+        {
+            return Fail(action, $"{Path.GetFileName(filePath)} is not a document, so i won't open it.");
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(filePath) { UseShellExecute = true });
+            return new DesktopExecutionResult { WasSuccessful = true, SpokenOutcome = $"opened {Path.GetFileName(filePath)}." };
+        }
+        catch (Exception exception)
+        {
+            TansyWindowsLogger.LogException("DesktopActionExecutor.OpenFile", exception);
+            return Fail(action, $"windows couldn't open {Path.GetFileName(filePath)}.");
+        }
+    }
+
+    private static readonly HashSet<string> SafeToOpenExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".csv", ".txt", ".md", ".html", ".htm", ".rtf", ".ipynb",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp3", ".m4a", ".wav", ".mp4", ".mkv", ".mov"
+    };
+
+    private static DesktopExecutionResult Find(string findings) => new() { WasSuccessful = true, SpokenOutcome = "", Findings = findings };
+
+    private static DesktopExecutionResult Fail(DesktopAction action, string reason) => new()
+    {
+        WasSuccessful = false,
+        SpokenOutcome = reason,
+        FailedActionType = action.ActionType.ToString(),
+        FailureReason = reason,
+        NeedsRepair = true,
+        VerificationSummary = reason
+    };
+
+    // ── Undoing ───────────────────────────────────────────────────────
+
+    private async Task<DesktopExecutionResult> UndoAsync(DesktopAction action, DesktopObservation observation, CancellationToken cancellationToken)
+    {
+        PastAction? pastAction = action.HistoryId is int id ? history?.Find(id) : history?.Actions.LastOrDefault(past => past.CanUndo);
+        if (pastAction is not { CanUndo: true, UndoAction: { } undoAction })
+        {
+            return Fail(action, "that can't be undone automatically.");
+        }
+
+        // Closing the wrong one of several windows would be worse than not undoing anything.
+        if (undoAction.ActionType == DesktopActionType.close_window
+            && WindowFinder.FindAll(undoAction.Target?.AppName ?? "", observation.OpenWindows).Count > 1)
+        {
+            return Fail(action, $"{undoAction.Target?.AppName} has more than one window open now, so i can't tell which one to close.");
+        }
+
+        DesktopExecutionResult result = await ExecuteActionAsync(undoAction, observation, cancellationToken);
+        if (result.WasSuccessful)
+        {
+            history!.MarkUndone(pastAction.Id);
+        }
+        return result.WasSuccessful
+            ? new DesktopExecutionResult { WasSuccessful = true, SpokenOutcome = $"undid this: {pastAction.Description}." }
+            : result;
     }
 
     private DesktopExecutionResult ExecuteShowNote(DesktopAction action)

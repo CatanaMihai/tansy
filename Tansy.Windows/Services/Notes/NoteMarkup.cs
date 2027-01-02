@@ -421,8 +421,18 @@ public static partial class NoteMarkup
         : match.Groups.Cast<Group>().Skip(1).First(group => group.Success).Value);
 
     // A stacked fraction reads as "(a) / (b)" once it is on one line.
-    private static string FlattenMath(string formula) => FractionPattern().Replace(NormalizeMath(formula), match =>
-        $"{Bracket(match.Groups["top"].Value)} / {Bracket(match.Groups["bottom"].Value)}").Replace("{", "").Replace("}", "");
+    private static string FlattenMath(string formula)
+    {
+        string text = NormalizeMath(formula);
+        while (MathLayout.FindNext(text, 0) is { } part)
+        {
+            string flat = part.Kind == MathPartKind.Root
+                ? $"√{Bracket(FlattenMath(part.Top))}"
+                : $"{Bracket(FlattenMath(part.Top))} / {Bracket(FlattenMath(part.Bottom))}";
+            text = text[..part.Index] + flat + text[(part.Index + part.Length)..];
+        }
+        return text.Replace("{", "").Replace("}", "");
+    }
 
     private static string Bracket(string part) =>
         part.IndexOfAny([' ', '+', '−', '-']) < 0 || (part.EndsWith(')') && part.Count(character => character == '(') == 1) ? part : $"({part})";
@@ -452,9 +462,6 @@ public static partial class NoteMarkup
 
     [GeneratedRegex(@"`(?<code>[^`\n]+)`|\*\*(?<bold>.+?)\*\*|==(?<mark>[^=\n].*?)==|\$(?=[^\s$])(?<math>[^$\n]{1,160}?)(?<=\S)\$(?!\d)|(?<![\w*])\*(?=\S)(?<italic>[^*\n]+?)(?<=\S)\*(?![\w*])|\[(?<link>[^\]\n]+)\]\(https?://[^)\s]+\)")]
     public static partial Regex InlinePattern();
-
-    [GeneratedRegex(@"\{(?<top>(?:[^{}]|\{[^{}]*\})+)\}\s*/\s*\{(?<bottom>(?:[^{}]|\{[^{}]*\})+)\}")]
-    public static partial Regex FractionPattern();
 
     [GeneratedRegex(@"\\d?frac\{((?:[^{}]|\{[^{}]*\})+)\}\{((?:[^{}]|\{[^{}]*\})+)\}")]
     private static partial Regex LatexFractionPattern();

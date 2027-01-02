@@ -19,6 +19,8 @@ public sealed class OverlayPointerService : IOverlayPointerService
     private const double FollowSeconds = 0.06;
     private const double MoveSeconds = 0.11;
     private const double SettledDistance = 0.3;
+    // Close enough to say that the user has found what the arrow points at.
+    private const double ReachedDistance = 60;
 
     private readonly FrameClock frameClock;
     private readonly List<MonitorOverlay> monitorOverlays = [];
@@ -31,6 +33,7 @@ public sealed class OverlayPointerService : IOverlayPointerService
     private double currentY;
     private double desiredFixedX;
     private double desiredFixedY;
+    private bool waitsForMouse;
     private bool hasInitializedPosition;
     private long lastFrameTime;
     // Read by the frame clock's thread.
@@ -132,6 +135,36 @@ public sealed class OverlayPointerService : IOverlayPointerService
         });
     }
 
+    public Task PointToScreenAsync(double physicalX, double physicalY, CancellationToken cancellationToken)
+    {
+        return ExecuteOnUiThreadAsync(() =>
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            EnsureMonitorOverlays();
+            EnsurePositionInitialized();
+            responseText = "";
+            visualState = OverlayVisualState.Pointing;
+            PushStateToAllWindows();
+            BeginMoveToFixed(physicalX, physicalY);
+            ShowAllWindows();
+        });
+    }
+
+    public Task WaitAtTargetAsync(CancellationToken cancellationToken)
+    {
+        return ExecuteOnUiThreadAsync(() =>
+        {
+            if (visualState == OverlayVisualState.Pointing && motionMode == CompanionMotionMode.MoveToFixed)
+            {
+                waitsForMouse = true;
+                EnsureTimerRunning();
+            }
+        });
+    }
+
     private Task ShowFollowStateAsync(OverlayVisualState state, bool clearResponse)
     {
         return ExecuteOnUiThreadAsync(() =>
@@ -154,6 +187,7 @@ public sealed class OverlayPointerService : IOverlayPointerService
     private void BeginFollow()
     {
         motionMode = CompanionMotionMode.Follow;
+        waitsForMouse = false;
         EnsureTimerRunning();
     }
 
@@ -162,6 +196,7 @@ public sealed class OverlayPointerService : IOverlayPointerService
         desiredFixedX = targetX;
         desiredFixedY = targetY;
         motionMode = CompanionMotionMode.MoveToFixed;
+        waitsForMouse = false;
         EnsureTimerRunning();
     }
 
@@ -195,6 +230,13 @@ public sealed class OverlayPointerService : IOverlayPointerService
         lastFrameTime = now;
 
         NativePoint cursor = GetPhysicalCursor();
+        if (waitsForMouse && Math.Abs(cursor.X - desiredFixedX) < ReachedDistance && Math.Abs(cursor.Y - desiredFixedY) < ReachedDistance)
+        {
+            responseText = "";
+            visualState = OverlayVisualState.Standby;
+            PushStateToAllWindows();
+            BeginFollow();
+        }
         bool isFollowing = motionMode == CompanionMotionMode.Follow;
         (double desiredX, double desiredY) = isFollowing ? GetFollowAnchor(cursor) : (desiredFixedX, desiredFixedY);
         double share = 1 - Math.Exp(-elapsedSeconds / (isFollowing ? FollowSeconds : MoveSeconds));
@@ -234,7 +276,7 @@ public sealed class OverlayPointerService : IOverlayPointerService
             : (cursor.X + FollowOffsetX, cursor.Y + FollowOffsetY);
     }
 
-    private static bool TryResolvePhysicalTarget(
+    internal static bool TryResolvePhysicalTarget(
         PointInstruction pointInstruction,
         IReadOnlyList<CompanionScreenCapture> screenCaptures,
         out double targetX,

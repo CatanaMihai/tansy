@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Tansy.Windows.Configuration;
+using Tansy.Windows.Contracts;
 using Tansy.Windows.Core;
 using Tansy.Windows.Models;
 using Tansy.Windows.Services.Overlay;
@@ -292,6 +293,65 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         }
     }
 
+    // ── Lights ────────────────────────────────────────────────────────
+    private readonly ILightService lightService;
+    private string lightsProblem = "";
+    private bool isCheckingLights;
+
+    public bool HasLightsConnected => lightService.IsConnected;
+    public bool HasNoLightsConnected => !lightService.IsConnected;
+    public bool CanCheckLights => !isCheckingLights;
+    public string LightsProblem => lightsProblem;
+    public bool HasLightsProblem => lightsProblem.Length > 0;
+    public string LightsStatus => isCheckingLights
+        ? "Checking..."
+        : !lightService.IsConnected
+            ? "Paste your Govee API key"
+            : lightService.LightNames is { Count: > 0 } names ? string.Join(", ", names) : "Connected, but no lights found yet";
+
+    // Returns whether the key works.
+    public Task<bool> ConnectLightsAsync(string apiKey) => CheckLightsAsync(() => lightService.ConnectAsync(apiKey, CancellationToken.None));
+
+    public Task<bool> RefreshLightsAsync() => CheckLightsAsync(() => lightService.RefreshAsync(CancellationToken.None));
+
+    public void DisconnectLights()
+    {
+        lightsProblem = "";
+        lightService.Disconnect();
+    }
+
+    private async Task<bool> CheckLightsAsync(Func<Task> check)
+    {
+        isCheckingLights = true;
+        lightsProblem = "";
+        NotifyLights();
+        try
+        {
+            await check();
+        }
+        catch (LightException exception)
+        {
+            lightsProblem = exception.Message;
+        }
+        finally
+        {
+            isCheckingLights = false;
+            NotifyLights();
+        }
+
+        return lightsProblem.Length == 0;
+    }
+
+    private void NotifyLights()
+    {
+        OnPropertyChanged(nameof(HasLightsConnected));
+        OnPropertyChanged(nameof(HasNoLightsConnected));
+        OnPropertyChanged(nameof(CanCheckLights));
+        OnPropertyChanged(nameof(LightsProblem));
+        OnPropertyChanged(nameof(HasLightsProblem));
+        OnPropertyChanged(nameof(LightsStatus));
+    }
+
     // ── Activity log ──────────────────────────────────────────────────
     public ObservableCollection<ActivityLogEntry> ActivityLog { get; } = [];
     public ObservableCollection<string> ExecutionTraceEntries { get; } = [];
@@ -302,10 +362,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         RuntimeConfiguration initializedRuntimeConfiguration,
         WindowsAppSettingsStore initializedWindowsAppSettingsStore,
         NotesViewModel initializedNotes,
-        UiPreferences initializedPreferences)
+        UiPreferences initializedPreferences,
+        ILightService initializedLightService)
     {
         Notes = initializedNotes;
         Preferences = initializedPreferences;
+        lightService = initializedLightService;
+        lightService.Changed += (_, _) => RunOnUiThread(NotifyLights);
         conversationOrchestrator = initializedConversationOrchestrator;
         runtimeConfiguration = initializedRuntimeConfiguration;
         windowsAppSettingsStore = initializedWindowsAppSettingsStore;

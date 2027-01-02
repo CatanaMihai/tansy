@@ -16,6 +16,12 @@ public sealed class DesktopAction
     public string? AppCommandName { get; init; }
     public string? WorkflowName { get; init; }
     public string[]? FallbackKeys { get; init; }
+    // Which entry of the action history to undo.
+    public int? HistoryId { get; init; }
+    public LightChange? Light { get; init; }
+    // Where code goes: the number of a line in the editor, and whether to write over that line.
+    public int? LineNumber { get; init; }
+    public bool ReplacesLine { get; init; }
     public int? CoordinateX { get; init; }
     public int? CoordinateY { get; init; }
     public int? CoordinateScreenNumber { get; init; }

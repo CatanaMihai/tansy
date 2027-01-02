@@ -81,8 +81,7 @@ public sealed class NetflixTitleFinder : IDisposable
         const string service = "https://www.wikidata.org/w/api.php?format=json&";
         // P1874 is the Netflix number.
         string search = Uri.EscapeDataString($"{Regex.Replace(name, @"[^\w\s'&-]", " ")} haswbstatement:P1874");
-        JsonNode? found = await ReadJsonAsync($"{service}action=query&list=search&srlimit=15&srsearch={search}", cancellationToken);
-        // Problems can also arrive as an ordinary reply without results.
+        JsonNode? found = await AskWikidataAsync($"{service}action=query&list=search&srlimit=15&srsearch={search}", "query", cancellationToken);
         if (found?["query"] is null)
         {
             return null;
@@ -97,8 +96,9 @@ public sealed class NetflixTitleFinder : IDisposable
             return [];
         }
 
-        JsonNode? details = await ReadJsonAsync(
+        JsonNode? details = await AskWikidataAsync(
             $"{service}action=wbgetentities&props=labels%7Caliases%7Cclaims&languages=en&ids={string.Join("%7C", entityIds)}",
+            "entities",
             cancellationToken);
         if (details?["entities"] is null)
         {
@@ -176,6 +176,21 @@ public sealed class NetflixTitleFinder : IDisposable
         }
 
         return "";
+    }
+
+    // Problems can also arrive as an ordinary reply without the expected part, and are often gone a moment later.
+    private async Task<JsonNode?> AskWikidataAsync(string address, string expectedPart, CancellationToken cancellationToken)
+    {
+        JsonNode? reply = await ReadJsonAsync(address, cancellationToken);
+        if (reply?[expectedPart] is not null)
+        {
+            return reply;
+        }
+
+        string problem = reply?.ToJsonString() ?? "no reply";
+        TansyWindowsLogger.Log($"NetflixTitleFinder: asking Wikidata again after: {problem[..Math.Min(200, problem.Length)]}");
+        await Task.Delay(TimeSpan.FromSeconds(1.5), cancellationToken);
+        return await ReadJsonAsync(address, cancellationToken);
     }
 
     private async Task<JsonNode?> ReadJsonAsync(string address, CancellationToken cancellationToken)

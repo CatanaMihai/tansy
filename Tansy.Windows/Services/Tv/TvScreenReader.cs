@@ -7,8 +7,8 @@ using Windows.Storage.Streams;
 
 namespace Tansy.Windows.Services.Tv;
 
-// AsksWhoIsWatching is Netflix's list of profiles.
-public sealed record NetflixScreen(string HighlightedButton, bool AsksWhoIsWatching)
+// AsksWhoIsWatching is Netflix's list of profiles, and IsFrontPage is where it starts without a link.
+public sealed record NetflixScreen(string HighlightedButton, bool AsksWhoIsWatching, bool IsFrontPage = false)
 {
     // Only these start the film. "Play Trailer" and "Remind Me" do not.
     public bool CanStart => Regex.IsMatch(HighlightedButton, @"^\W*\w?\W*(play|resume|continue|next episode|watch)\b", RegexOptions.IgnoreCase)
@@ -39,7 +39,10 @@ public static class TvScreenReader
         }
 
         string words = await ReadWordsAsync(engine, pixels, width, new PixelArea(0, 0, width, height));
-        return new NetflixScreen("", Regex.IsMatch(words, @"who.{0,3}s\s+watching|choose\s+a\s+profile", RegexOptions.IgnoreCase));
+        return new NetflixScreen(
+            "",
+            Regex.IsMatch(words, @"who.{0,3}s\s+watching|choose\s+a\s+profile", RegexOptions.IgnoreCase),
+            Regex.IsMatch(words, @"\bmore\s+info\b", RegexOptions.IgnoreCase));
     }
 
     // How much the middle of the screen changed between two pictures, from 0 to 255. A playing film

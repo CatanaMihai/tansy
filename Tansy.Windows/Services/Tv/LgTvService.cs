@@ -14,6 +14,8 @@ public sealed class LgTvService : ITvService, IDisposable
     private const string HomeId = "com.tansy.app.tvhome";
     private const string HomeTitle = "My Home";
     private const string LiveTvId = "com.webos.app.livetv";
+    private const string NetflixId = "netflix";
+    private const int MostNetflixLinks = 4;
     private const int SilentLooksBeforeSearching = 15;
     private const double SmallestChangeWhilePlaying = 0.6;
     private static readonly TimeSpan PairingTime = TimeSpan.FromSeconds(60);
@@ -21,8 +23,9 @@ public sealed class LgTvService : ITvService, IDisposable
     private static readonly TimeSpan WakingTime = TimeSpan.FromSeconds(25);
     private static readonly TimeSpan TurningOffTime = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan HomeOpeningTime = TimeSpan.FromSeconds(25);
-    private static readonly TimeSpan NetflixOpeningTime = TimeSpan.FromSeconds(45);
-    private static readonly TimeSpan LinkAfterProfileTime = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan NetflixOpeningTime = TimeSpan.FromSeconds(75);
+    private static readonly TimeSpan LostLinkTime = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan SlowNetflixTime = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan NetflixStartingTime = TimeSpan.FromSeconds(10);
 
     private static readonly Dictionary<string, string> Buttons = new(StringComparer.OrdinalIgnoreCase)
@@ -231,8 +234,7 @@ public sealed class LgTvService : ITvService, IDisposable
             Stopwatch starting = Stopwatch.StartNew();
             while (watchConnection is not null && starting.Elapsed < HomeOpeningTime)
             {
-                JsonNode? reply = await watchConnection.RequestAsync("com.webos.applicationManager/getForegroundAppInfo", null, cancellationToken);
-                string appId = LgTvConnection.ReadText(reply?["appId"]);
+                string appId = await ReadFrontAppAsync(watchConnection, cancellationToken);
                 if (appId.Length > 0 && appId != LiveTvId)
                 {
                     TansyWindowsLogger.Log($"LgTvService: after turning on, {appId} is in front.");
@@ -315,46 +317,64 @@ public sealed class LgTvService : ITvService, IDisposable
         NetflixTitle title = await titleFinder.FindAsync(command.Query.Trim(), command.Year, cancellationToken)
             ?? throw new TvException($"I couldn't find {command.Query} on Netflix.");
         using LgTvConnection connection = await OpenAsync(canTurnOn: true, cancellationToken);
-        try
-        {
-            // Netflix may ignore the link while it is already open.
-            await connection.RequestAsync("system.launcher/close", new JsonObject { ["id"] = "netflix" }, cancellationToken);
-            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
-        }
-        catch (TvRequestException)
-        {
-            // It was not open.
-        }
-
+        // Netflix may ignore the link while it is already open.
+        await CloseNetflixAsync(connection, cancellationToken);
         await OpenNetflixLinkAsync(connection, title, cancellationToken);
 
-        // The link opens the page of the film, with the button that starts it already chosen.
+        // The link opens the page of the film, with the button that starts it already chosen. While the
+        // television is starting, Live TV can cover Netflix, or Netflix can open without the link.
         NetflixScreen? screen = null;
+        string lastSeen = "";
+        int links = 1;
+        bool hasPickedProfile = false;
         Stopwatch waiting = Stopwatch.StartNew();
-        Stopwatch? sinceProfile = null;
-        bool hasRepeatedLink = false;
+        Stopwatch sinceStep = Stopwatch.StartNew();
         while (waiting.Elapsed < NetflixOpeningTime)
         {
             await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
-            screen = await ReadNetflixAsync(connection, cancellationToken) ?? screen;
+            string front = await ReadFrontAppAsync(connection, cancellationToken);
+            bool isInFront = front == NetflixId;
+            // The button is only trusted when it is Netflix's own.
+            screen = isInFront ? await ReadNetflixAsync(connection, cancellationToken) ?? screen : null;
+            string seen = $"{front} {screen}";
+            if (seen != lastSeen)
+            {
+                TansyWindowsLogger.Log($"LgTvService: waiting for Netflix, {waiting.Elapsed.TotalSeconds:0} s: {seen}");
+                lastSeen = seen;
+            }
+
             if (screen?.CanStart == true)
             {
                 break;
             }
 
-            if (screen?.AsksWhoIsWatching == true && sinceProfile is null)
+            if (screen?.AsksWhoIsWatching == true && !hasPickedProfile)
             {
                 // The profile used last is already chosen. Only once, because a profile can ask for a PIN.
-                TansyWindowsLogger.Log("LgTvService: picking the chosen Netflix profile.");
                 await connection.PressAsync(Buttons["ok"], cancellationToken);
-                sinceProfile = Stopwatch.StartNew();
+                hasPickedProfile = true;
+                sinceStep.Restart();
+                continue;
             }
-            else if (sinceProfile?.Elapsed > LinkAfterProfileTime && !hasRepeatedLink)
+
+            // Another app in front was chosen by the user, and another button belongs to the film's page.
+            bool isCovered = front is "" or LiveTvId or HomeId;
+            bool hasLostLink = isInFront && screen is not { HighlightedButton.Length: > 0 };
+            TimeSpan patience = isCovered || screen?.IsFrontPage == true ? LostLinkTime : SlowNetflixTime;
+            if (links == MostNetflixLinks || !(isCovered || hasLostLink) || sinceStep.Elapsed < patience)
             {
-                // Netflix can forget the film while it asks for the profile.
-                hasRepeatedLink = true;
-                await OpenNetflixLinkAsync(connection, title, cancellationToken);
+                continue;
             }
+
+            if (hasLostLink && links > 1)
+            {
+                // Netflix ignored the link while it was open.
+                await CloseNetflixAsync(connection, cancellationToken);
+                hasPickedProfile = false;
+            }
+            await OpenNetflixLinkAsync(connection, title, cancellationToken);
+            links += 1;
+            sinceStep.Restart();
         }
 
         if (screen?.CanStart != true)
@@ -370,7 +390,7 @@ public sealed class LgTvService : ITvService, IDisposable
         while (starting.Elapsed < NetflixStartingTime)
         {
             await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
-            if (await ReadNetflixAsync(connection, cancellationToken) is { HighlightedButton.Length: 0 })
+            if (await ReadNetflixAsync(connection, cancellationToken) is { HighlightedButton.Length: 0, IsFrontPage: false })
             {
                 return $"{title.Name} is starting on the TV.";
             }
@@ -379,10 +399,26 @@ public sealed class LgTvService : ITvService, IDisposable
         throw new TvException($"{title.Name} is open on the TV, but it didn't start. Press OK on the remote.");
     }
 
+    private static async Task CloseNetflixAsync(LgTvConnection connection, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await connection.RequestAsync("system.launcher/close", new JsonObject { ["id"] = NetflixId }, cancellationToken);
+            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+        }
+        catch (TvRequestException)
+        {
+            // It was not open.
+        }
+    }
+
+    private static async Task<string> ReadFrontAppAsync(LgTvConnection connection, CancellationToken cancellationToken) =>
+        LgTvConnection.ReadText((await connection.RequestAsync("com.webos.applicationManager/getForegroundAppInfo", null, cancellationToken))?["appId"]);
+
     private static Task OpenNetflixLinkAsync(LgTvConnection connection, NetflixTitle title, CancellationToken cancellationToken) =>
         connection.RequestAsync(
             "system.launcher/launch",
-            new JsonObject { ["id"] = "netflix", ["contentId"] = $"m=https://www.netflix.com/watch/{title.Id}&source_type=4" },
+            new JsonObject { ["id"] = NetflixId, ["contentId"] = $"m=https://www.netflix.com/watch/{title.Id}&source_type=4" },
             cancellationToken);
 
     private static async Task<NetflixScreen?> ReadNetflixAsync(LgTvConnection connection, CancellationToken cancellationToken) =>
@@ -447,8 +483,7 @@ public sealed class LgTvService : ITvService, IDisposable
         string path = shouldPlay ? "media.controls/play" : "media.controls/pause";
         string outcome = shouldPlay ? "The TV is playing again." : "Paused the TV.";
         using LgTvConnection connection = await OpenAsync(canTurnOn: false, cancellationToken);
-        JsonNode? front = await connection.RequestAsync("com.webos.applicationManager/getForegroundAppInfo", null, cancellationToken);
-        if (LgTvConnection.ReadText(front?["appId"]) != "netflix")
+        if (await ReadFrontAppAsync(connection, cancellationToken) != NetflixId)
         {
             await connection.RequestAsync(path, null, cancellationToken);
             return outcome;

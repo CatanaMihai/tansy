@@ -19,6 +19,7 @@ public sealed class DesktopAction
     // Which entry of the action history to undo.
     public int? HistoryId { get; init; }
     public LightChange? Light { get; init; }
+    public TvCommand? Tv { get; init; }
     // Where code goes: the number of a line in the editor, and whether to write over that line.
     public int? LineNumber { get; init; }
     public bool ReplacesLine { get; init; }

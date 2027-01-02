@@ -48,6 +48,7 @@ Tansy should behave like a real desktop assistant on Windows:
 - Subscription modes act in steps: `lookAgain` in a reply makes `ContinueTaskAsync` take a new screenshot and carry on, up to seven looks
 - The arrow also points at the user's own screen (`{screen1 x,y name}` marks), and guides and code go one step at a time, with the user typing unless they ask Tansy to write (`guide` and `write_code` in a reply, `StepGuideTracker`, `EditorCaret`); see `AGENTS.md`
 - Subscription modes have their own prompt, reading context (selected text, page text, window close-up) and streamed speech; see `AGENTS.md`
+- The TV (`control_tv`, `Services/Tv/`) takes up to half a minute to start a film, so the reply is said first and the result afterwards (`IsSlowOnTv`); see `AGENTS.md`
 - Worker mode only:
 - AssemblyAI streaming transcription via Worker
 - Anthropic planning/reasoning via Worker

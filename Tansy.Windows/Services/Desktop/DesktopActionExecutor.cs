@@ -23,6 +23,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
     private readonly ILightService? lightService;
     private readonly ActionHistory? history;
     private readonly PersonalSearch? search;
+    private readonly ITvService? tvService;
 
     public DesktopActionExecutor(
         IMediaSessionService mediaSessionService,
@@ -34,7 +35,8 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
         NoteOverlayService? noteOverlayService = null,
         ILightService? lightService = null,
         ActionHistory? history = null,
-        PersonalSearch? search = null)
+        PersonalSearch? search = null,
+        ITvService? tvService = null)
     {
         windowManagement = new WindowManagementExecutor(installedAppCatalogService);
         textEntry = new TextEntryExecutor();
@@ -50,6 +52,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
         this.lightService = lightService;
         this.history = history;
         this.search = search;
+        this.tvService = tvService;
     }
 
     public async Task<DesktopExecutionResult> ExecutePlanAsync(
@@ -161,6 +164,7 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             DesktopActionType.press_keys => ExecutePressKeys(action, observation),
             DesktopActionType.set_system_volume => systemSettings.SetSystemVolume(action, observation),
             DesktopActionType.set_light => await ExecuteSetLightAsync(action, cancellationToken),
+            DesktopActionType.control_tv => await ExecuteControlTvAsync(action, cancellationToken),
             DesktopActionType.search_my_things => await SearchAsync(action, observation, cancellationToken),
             DesktopActionType.read_file => await ReadFileAsync(action, cancellationToken),
             DesktopActionType.open_file => OpenFile(action),
@@ -197,6 +201,28 @@ public sealed class DesktopActionExecutor : IDesktopActionExecutor
             return new DesktopExecutionResult { WasSuccessful = true, SpokenOutcome = outcome };
         }
         catch (LightException exception)
+        {
+            return new DesktopExecutionResult
+            {
+                WasSuccessful = false,
+                SpokenOutcome = exception.Message,
+                FailedActionType = action.ActionType.ToString(),
+                FailureReason = exception.Message,
+                VerificationSummary = exception.Message
+            };
+        }
+    }
+
+    private async Task<DesktopExecutionResult> ExecuteControlTvAsync(DesktopAction action, CancellationToken cancellationToken)
+    {
+        try
+        {
+            string outcome = tvService is null
+                ? throw new TvException("I can't control a TV here.")
+                : await tvService.RunAsync(action.Tv ?? new TvCommand(), cancellationToken);
+            return new DesktopExecutionResult { WasSuccessful = true, SpokenOutcome = outcome };
+        }
+        catch (TvException exception)
         {
             return new DesktopExecutionResult
             {

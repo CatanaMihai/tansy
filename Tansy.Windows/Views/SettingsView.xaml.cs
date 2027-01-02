@@ -88,6 +88,18 @@ public partial class SettingsView : System.Windows.Controls.UserControl
 
     private void DisconnectLightsButton_Click(object sender, RoutedEventArgs e) => viewModel?.DisconnectLights();
 
+    private async void ConnectTvButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (viewModel is not null)
+        {
+            await viewModel.ConnectTvAsync();
+        }
+    }
+
+    private void TvHomeRenewedButton_Click(object sender, RoutedEventArgs e) => viewModel?.MarkTvHomeRenewed();
+
+    private void DisconnectTvButton_Click(object sender, RoutedEventArgs e) => viewModel?.DisconnectTv();
+
     private async void MicrophoneSettingsButton_Click(object sender, RoutedEventArgs e)
     {
         if (conversationOrchestrator is not null)

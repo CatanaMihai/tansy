@@ -3,9 +3,11 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Tansy.Windows.Configuration;
 using Tansy.Windows.Contracts;
+using Tansy.Windows.Infrastructure;
 using Tansy.Windows.Core;
 using Tansy.Windows.Models;
 using Tansy.Windows.Services.Overlay;
+using Tansy.Windows.Services.Tv;
 
 namespace Tansy.Windows.ViewModels;
 
@@ -352,6 +354,76 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(LightsStatus));
     }
 
+    // ── TV ────────────────────────────────────────────────────────────
+    private readonly ITvService tvService;
+    private string tvProblem = "";
+    private bool isConnectingTv;
+
+    public bool HasTvConnected => tvService.IsConnected;
+    public bool HasNoTvConnected => !tvService.IsConnected;
+    public bool CanConnectTv => !isConnectingTv;
+    public string TvProblem => tvProblem;
+    public bool HasTvProblem => tvProblem.Length > 0;
+    public string TvStatus => isConnectingTv
+        ? "Accept the message on your TV"
+        : tvService.IsConnected ? tvService.TvName : "Turn the TV on first";
+
+    public bool HasTvHome => tvService.HasHome;
+    public bool OpensTvHome
+    {
+        get => Preferences.OpensTvHome;
+        set { Preferences.OpensTvHome = value; Preferences.Save(); }
+    }
+    public string TvHomeRenewal => Preferences.TvHomeRenewedOn is { } renewedOn
+        ? $"Press EXTEND in Developer Mode on the TV before about {renewedOn + TvHomeWatcher.LifetimeAfterRenewal:d MMMM}"
+        : "Press EXTEND in Developer Mode on the TV every month";
+
+    public void MarkTvHomeRenewed() => tvService.MarkHomeRenewed();
+
+    public async Task ConnectTvAsync()
+    {
+        isConnectingTv = true;
+        tvProblem = "";
+        NotifyTv();
+        try
+        {
+            await tvService.ConnectAsync(CancellationToken.None);
+        }
+        catch (TvException exception)
+        {
+            tvProblem = exception.Message;
+        }
+        catch (Exception exception)
+        {
+            TansyWindowsLogger.LogException("MainWindowViewModel.ConnectTvAsync", exception);
+            tvProblem = "Something went wrong while connecting the TV. Try again.";
+        }
+        finally
+        {
+            isConnectingTv = false;
+            NotifyTv();
+        }
+    }
+
+    public void DisconnectTv()
+    {
+        tvProblem = "";
+        tvService.Disconnect();
+    }
+
+    private void NotifyTv()
+    {
+        OnPropertyChanged(nameof(HasTvConnected));
+        OnPropertyChanged(nameof(HasNoTvConnected));
+        OnPropertyChanged(nameof(CanConnectTv));
+        OnPropertyChanged(nameof(TvProblem));
+        OnPropertyChanged(nameof(HasTvProblem));
+        OnPropertyChanged(nameof(TvStatus));
+        OnPropertyChanged(nameof(HasTvHome));
+        OnPropertyChanged(nameof(OpensTvHome));
+        OnPropertyChanged(nameof(TvHomeRenewal));
+    }
+
     // ── Activity log ──────────────────────────────────────────────────
     public ObservableCollection<ActivityLogEntry> ActivityLog { get; } = [];
     public ObservableCollection<string> ExecutionTraceEntries { get; } = [];
@@ -363,12 +435,16 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         WindowsAppSettingsStore initializedWindowsAppSettingsStore,
         NotesViewModel initializedNotes,
         UiPreferences initializedPreferences,
-        ILightService initializedLightService)
+        ILightService initializedLightService,
+        ITvService initializedTvService)
     {
         Notes = initializedNotes;
         Preferences = initializedPreferences;
         lightService = initializedLightService;
         lightService.Changed += (_, _) => RunOnUiThread(NotifyLights);
+        tvService = initializedTvService;
+        tvService.Changed += (_, _) => RunOnUiThread(NotifyTv);
+        Preferences.Changed += () => RunOnUiThread(NotifyTv);
         conversationOrchestrator = initializedConversationOrchestrator;
         runtimeConfiguration = initializedRuntimeConfiguration;
         windowsAppSettingsStore = initializedWindowsAppSettingsStore;

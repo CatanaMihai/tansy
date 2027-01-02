@@ -130,6 +130,27 @@
                 </Border>
                 <TextBlock Text="{Binding LightsProblem}" Style="{StaticResource GroupFooter}" Foreground="{DynamicResource Danger}" AutomationProperties.LiveSetting="Polite" Visibility="{Binding HasLightsProblem, Converter={StaticResource VisibleWhenTrue}}"/>
                 <TextBlock Text="The key is free. In the Govee Home app, open Profile, Settings, then Apply for API Key. Tansy keeps it encrypted on this PC and only sends it to Govee." Style="{StaticResource GroupFooter}"/>
+                <TextBlock Text="TV" Style="{StaticResource GroupHeader}"/>
+                <Border Style="{StaticResource Card}"><StackPanel>
+                    <HeaderedContentControl Style="{StaticResource SettingRow}" Header="LG TV" Tag="{Binding TvStatus}">
+                        <StackPanel Orientation="Horizontal" IsEnabled="{Binding CanConnectTv}">
+                            <Button Content="Connect" Style="{StaticResource SecondaryButton}" Click="ConnectTvButton_Click" AutomationProperties.Name="Connect LG TV" Visibility="{Binding HasNoTvConnected, Converter={StaticResource VisibleWhenTrue}}"/>
+                            <Button Content="Disconnect" Style="{StaticResource DestructiveButton}" Click="DisconnectTvButton_Click" AutomationProperties.Name="Disconnect LG TV" Visibility="{Binding HasTvConnected, Converter={StaticResource VisibleWhenTrue}}"/>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                    <StackPanel Visibility="{Binding HasTvHome, Converter={StaticResource VisibleWhenTrue}}">
+                        <Border Style="{StaticResource RowDivider}"/>
+                        <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Open My Home when the TV turns on" Tag="Works while Tansy is running">
+                            <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding OpensTvHome}" AutomationProperties.Name="Open My Home when the TV turns on"/>
+                        </HeaderedContentControl>
+                        <Border Style="{StaticResource RowDivider}"/>
+                        <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Keep My Home on the TV" Tag="{Binding TvHomeRenewal}">
+                            <Button Content="I pressed EXTEND" Style="{StaticResource SecondaryButton}" Click="TvHomeRenewedButton_Click"/>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </StackPanel></Border>
+                <TextBlock Text="{Binding TvProblem}" Style="{StaticResource GroupFooter}" Foreground="{DynamicResource Danger}" AutomationProperties.LiveSetting="Polite" Visibility="{Binding HasTvProblem, Converter={StaticResource VisibleWhenTrue}}"/>
+                <TextBlock Text="For LG TVs with webOS on the same network as this PC. To start a film, Tansy looks at a picture of the TV's screen to find the play button. The picture is read on this PC and not kept." Style="{StaticResource GroupFooter}"/>
                 <TextBlock Text="Permissions" Style="{StaticResource GroupHeader}"/>
                 <Border Style="{StaticResource Card}"><StackPanel>
                     <HeaderedContentControl Style="{StaticResource SettingRow}" Header="Microphone">

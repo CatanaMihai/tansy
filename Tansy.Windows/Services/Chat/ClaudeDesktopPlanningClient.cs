@@ -380,6 +380,15 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
                 Color = dto.Color,
                 ColorTemperatureKelvin = dto.ColorTemperature
             },
+            Tv = actionType != DesktopActionType.control_tv ? null : new TvCommand
+            {
+                Name = dto.Command ?? "",
+                Query = dto.Query ?? dto.Text ?? "",
+                Year = dto.Year,
+                VolumePercent = dto.VolumePercent,
+                VolumeDelta = dto.VolumeDelta,
+                Mute = dto.Mute
+            },
             CoordinateX = dto.Coordinates?.X,
             CoordinateY = dto.Coordinates?.Y,
             CoordinateScreenNumber = dto.Coordinates?.Screen
@@ -1087,6 +1096,12 @@ public sealed class ClaudeDesktopPlanningClient : IDesktopPlanningClient
 
         [JsonPropertyName("colorTemperature")]
         public int? ColorTemperature { get; set; }
+
+        [JsonPropertyName("command")]
+        public string? Command { get; set; }
+
+        [JsonPropertyName("year")]
+        public int? Year { get; set; }
 
         [JsonPropertyName("coordinates")]
         public CoordinatesDto? Coordinates { get; set; }

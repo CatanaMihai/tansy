@@ -36,6 +36,7 @@ internal static class ActionReversal
                 null => action.VolumePercent is int percent ? $"Set the volume to {percent}%" : $"Turned the volume {(action.VolumeDelta > 0 ? "up" : "down")}"
             },
             DesktopActionType.set_light => $"Changed the lights: {action.Light}",
+            DesktopActionType.control_tv => $"On the TV: {action.Tv}",
             DesktopActionType.media_play_pause => before.ActiveMediaSessions.Any(session => session.IsPlaying) ? "Paused the music" : "Started the music again",
             DesktopActionType.media_next => "Skipped to the next track",
             DesktopActionType.media_previous => "Went back a track",
@@ -91,6 +92,9 @@ internal static class ActionReversal
             // A light cannot say how it was before, except when all that changed was on or off.
             case DesktopActionType.set_light when action.Light is { TurnOn: bool turnOn, BrightnessPercent: null, BrightnessDelta: null, Color: null, ColorTemperatureKelvin: null } light:
                 return new DesktopAction { ActionType = DesktopActionType.set_light, Light = new LightChange { LightNames = light.LightNames, TurnOn = !turnOn } };
+
+            case DesktopActionType.control_tv when action.Tv is { Name: TvCommand.Pause }:
+                return new DesktopAction { ActionType = DesktopActionType.control_tv, Tv = new TvCommand { Name = TvCommand.Resume } };
 
             case DesktopActionType.media_play_pause:
                 return new DesktopAction { ActionType = DesktopActionType.media_play_pause };

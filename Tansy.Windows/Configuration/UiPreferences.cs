@@ -4,7 +4,7 @@ using Tansy.Windows.Infrastructure;
 
 namespace Tansy.Windows.Configuration;
 
-// Choices about how Tansy looks. They apply at once, unlike the runtime settings that need a restart.
+// Choices about how Tansy looks and starts. They apply at once, unlike the runtime settings that need a restart.
 public sealed class UiPreferences
 {
     private const double SmallestNoteScale = 0.8;
@@ -17,6 +17,10 @@ public sealed class UiPreferences
     public string Appearance { get; set; } = "auto";
     public bool StartsListeningOnLaunch { get; set; } = true;
     public double NoteScale { get; set; } = 1;
+    public bool OpensTvHome { get; set; } = true;
+    // Null while My Home is not on the television.
+    public DateTime? TvHomeRenewedOn { get; set; }
+    public DateTime? TvHomeRemindedOn { get; set; }
     public double NoteWindowWidth { get; set; } = 460;
     public double NoteWindowHeight { get; set; } = 620;
     public double BoardWindowWidth { get; set; } = 1120;

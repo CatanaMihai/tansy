@@ -33,6 +33,7 @@ public enum DesktopActionType
     show_note,
     browser_read_page,
     set_light,
+    control_tv,
     search_my_things,
     read_file,
     open_file,

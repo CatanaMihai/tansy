@@ -41,6 +41,8 @@ public sealed class TrayIconManager : IDisposable
         };
     }
 
+    public void ShowMessage(string title, string text) => notifyIcon?.ShowBalloonTip(10000, title, text, ToolTipIcon.None);
+
     public void Dispose()
     {
         notifyIcon?.Dispose();

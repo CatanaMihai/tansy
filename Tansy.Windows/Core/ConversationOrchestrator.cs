@@ -939,7 +939,7 @@ public sealed class ConversationOrchestrator
                 await overlayPointerService.ShowExecutingAsync(cancellationToken);
             }
 
-            if (planResponse.NeedsAnotherLook || planResponse.Plan.Actions.Any(IsFindingSomething))
+            if (planResponse.NeedsAnotherLook || planResponse.Plan.Actions.Any(action => IsFindingSomething(action) || IsSlowOnTv(action)))
             {
                 SayWhileWorking(planResponse, streamingSpeech);
             }
@@ -1028,6 +1028,7 @@ public sealed class ConversationOrchestrator
             bool useAssistantReply = usesSubscriptionPlanner
                 && !wasRepaired
                 && executionResult.WasSuccessful
+                && !planResponse.Plan.Actions.Any(IsSlowOnTv)
                 && !string.IsNullOrWhiteSpace(planResponse.SpokenResponse);
             string executionSpokenText = !useAssistantReply && !string.IsNullOrWhiteSpace(executionResult.SpokenOutcome)
                 ? executionResult.SpokenOutcome
@@ -1437,7 +1438,7 @@ public sealed class ConversationOrchestrator
                 return (planResponse, BuildContinuedResult("Okay, I won't.", false, "user cancelled the next step."));
             }
 
-            if (planResponse.NeedsAnotherLook || planResponse.Plan.Actions.Any(IsFindingSomething))
+            if (planResponse.NeedsAnotherLook || planResponse.Plan.Actions.Any(action => IsFindingSomething(action) || IsSlowOnTv(action)))
             {
                 SayWhileWorking(planResponse, streamingSpeech);
             }
@@ -1473,7 +1474,8 @@ public sealed class ConversationOrchestrator
                 }
 
                 progress?.UnfinishedTasks.Finish(taskTitle);
-                return (planResponse, BuildContinuedResult(planResponse.SpokenResponse, true, executionResult.VerificationSummary));
+                string outcome = planResponse.Plan.Actions.Any(IsSlowOnTv) ? executionResult.SpokenOutcome : planResponse.SpokenResponse;
+                return (planResponse, BuildContinuedResult(outcome, true, executionResult.VerificationSummary));
             }
         }
 
@@ -1483,6 +1485,9 @@ public sealed class ConversationOrchestrator
 
     private static bool IsFindingSomething(DesktopAction action) =>
         action.ActionType is DesktopActionType.search_my_things or DesktopActionType.read_file;
+
+    // The reply is said while Tansy waits for the television, so what happened is said afterwards.
+    private static bool IsSlowOnTv(DesktopAction action) => action.Tv?.TakesAWhile == true;
 
     private string DescribeProgress() => usesSubscriptionPlanner ? progress?.Describe() ?? "" : "";
 
@@ -1523,7 +1528,7 @@ public sealed class ConversationOrchestrator
         string position = action.CoordinateX is null ? "" : $"at {action.CoordinateX:0},{action.CoordinateY:0}";
         string keys = string.Join("+", action.Keys ?? []);
         return Regex.Replace(
-            $"{action.ActionType} {action.Target?.AppName} {action.Target?.ElementName} {position} {action.Query} {action.Text} {action.Url} {keys} {action.Light} {action.HistoryId}",
+            $"{action.ActionType} {action.Target?.AppName} {action.Target?.ElementName} {position} {action.Query} {action.Text} {action.Url} {keys} {action.Light} {action.Tv} {action.HistoryId}",
             @"\s+",
             " ").Trim();
     }
@@ -2197,6 +2202,7 @@ public sealed class ConversationOrchestrator
             DesktopActionType.scroll_surface => true,
             DesktopActionType.set_system_volume => true,
             DesktopActionType.set_light => true,
+            DesktopActionType.control_tv => true,
             DesktopActionType.media_play_pause => true,
             DesktopActionType.media_next => true,
             DesktopActionType.media_previous => true,
@@ -2831,7 +2837,9 @@ public sealed class ConversationOrchestrator
             Reading = reading,
             InstalledMusicApps = observation.InstalledMusicApps,
             HasLightsConnected = observation.HasLightsConnected,
-            LightNames = observation.LightNames
+            LightNames = observation.LightNames,
+            TvName = observation.TvName,
+            TvAppNames = observation.TvAppNames
         };
     }
 

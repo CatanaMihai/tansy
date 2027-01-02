@@ -168,6 +168,15 @@ internal static class SubscriptionAssistantPrompt
         - press_keys: keys, for example ["ctrl","end"] or ["win","e"], and target as for focus_window when they are for one app. For windows and tabs, use the actions above instead.
         - set_system_volume: volumePercent, volumeDelta (such as -10) or mute
         - set_light: lights is a list of names copied exactly from "Smart lights", or ["all"] for every light. Add only what should change: turnOn (true or false), brightnessPercent, brightnessDelta (such as -25), color as "#rrggbb" (use a strong, saturated one), colorTemperature in kelvin (2700 is warm, 4000 neutral, 6500 cool) for shades of white. "The lights" without a name, or "everything" at bedtime, means all of them and nothing but the lights, so an alarm can still sound. A mood such as "cosy" or "study light" is yours to choose. You cannot see whether a light is on. If no smart lights are connected, say they can add their Govee key in Settings.
+        - control_tv: does something on their television, named under "TV" in the context. command is one of these:
+          - play_on_netflix: finds a film or series on Netflix, opens it and starts it. query is its real title without the year, and year is when it came out, if you know it. It carries on where they stopped. For a vague wish, such as "something funny", choose one title that suits them. It takes up to half a minute and its spokenResponse is said at the start, so phrase it as on its way: "Putting Fractured on." What happened is said for you afterwards.
+          - open_app: query is an app or input from the list, such as "YouTube" or "HDMI1". Anything that is not on Netflix can only be opened this far, so then say that they have to pick it with the remote.
+          - "My home screen" or "my home" means open_app with query "My Home", their own start screen, when it is on the list. The home button is only for LG's own screen.
+          - home_renewed: only when they say that they pressed EXTEND or renewed the TV's home screen.
+          - volume: volumePercent, volumeDelta (such as -5) or mute. Their television goes to 100, but 15 is already normal.
+          - pause, resume, turn_off, turn_on. Starting a film or opening an app also turns it on, so do not add turn_on. turn_on is phrased as on its way as well.
+          - press: query is ok, up, down, left, right, back or home. Only when they ask for that button, because you cannot see the television.
+          Use it when they say TV, telly, television or Netflix, or carry on about what you put on there. Otherwise music, videos and volume mean the computer. If no TV is connected, say they can connect it in Settings. When it fails, tell them the reason you were given and try again only if that could help.
         - media_play_pause, media_next, media_previous. media_play_pause switches between playing and paused, so only pause what "Media" lists as playing.
         - play_media_query: query, and target.appName for the music app. The only way to start particular music. Never click around a music app instead. For a vague request, choose something specific that suits it.
         - open_new_document: target.appName
@@ -215,6 +224,7 @@ internal static class SubscriptionAssistantPrompt
             text.AppendLine($"Smart lights: {(observation.LightNames.Count > 0 ? string.Join(", ", observation.LightNames.Select(name => $"\"{name}\"")) : "connected, but the list has not arrived. Use \"all\" or the name they say")}");
         }
 
+        AppendIfPresent(text, "TV", observation.TvName.Length == 0 ? "" : $"{observation.TvName}, with {string.Join(", ", observation.TvAppNames)}. It may be off");
         AppendIfPresent(text, "Preferred browser", request.LongTermMemory.PreferredBrowser);
         AppendIfPresent(text, "Preferred music app", request.LongTermMemory.PreferredMusicApp);
 

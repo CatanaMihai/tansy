@@ -23,4 +23,7 @@ public sealed class DesktopObservation
     public IReadOnlyList<string> InstalledMusicApps { get; init; } = [];
     public bool HasLightsConnected { get; init; }
     public IReadOnlyList<string> LightNames { get; init; } = [];
+    // Empty when no television is connected.
+    public string TvName { get; init; } = "";
+    public IReadOnlyList<string> TvAppNames { get; init; } = [];
 }

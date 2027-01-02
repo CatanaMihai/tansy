@@ -50,6 +50,14 @@ It works outside the board too. Ask about the code, app or page in front of you,
 
 A small card lists the steps. Click **Next step** when you are done, or **I'm stuck** for a simpler explanation and a bigger hint. Before moving on, Tansy looks at your screen to see whether the step worked.
 
+<p align="center">
+  <img src="docs/images/guide.gif" width="820" alt="Someone types a total that starts at 1. Tansy points at the 1, asks what the total should be before anything is added, and moves on once it is 0">
+</p>
+
+<p align="center">
+  <a href="docs/videos/guide.mp4">Watch the whole guide with sound</a>
+</p>
+
 Tansy writes code only if you ask, as in "write it for me". That is most exact in VS Code and Cursor. In other editors it finds the line by sight, so check where it landed. <kbd>Ctrl</kbd> + <kbd>Z</kbd> takes a piece out again.
 
 ## Find out what you really know
